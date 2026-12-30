@@ -265,27 +265,57 @@ export class PlanetLightingCache {
                   }
                 }
 
-                const tStep: number = (tExit > tHit ? tExit : tHit) + 1e-4;
-                tHit = tExit;
+                const tClamp: number = tExit > tHit ? tExit : tHit;
+                tHit = tClamp;
                 hitAxis = exitAxis;
                 if (exitAxis === 0) {
                   vx = stepX > 0 ? bx0 + 4 : bx0 - 1;
-                  const ny: number = oy + rdy * tStep;
-                  const nz: number = oz + rdz * tStep;
+                  const ny: number = oy + rdy * tClamp;
+                  const nz: number = oz + rdz * tClamp;
                   vy = ny >= 0 ? (ny | 0) : Math.floor(ny);
                   vz = nz >= 0 ? (nz | 0) : Math.floor(nz);
+                  if (vy < by0) {
+                    vy = by0;
+                  } else if (vy > by0 + 3) {
+                    vy = by0 + 3;
+                  }
+                  if (vz < bz0) {
+                    vz = bz0;
+                  } else if (vz > bz0 + 3) {
+                    vz = bz0 + 3;
+                  }
                 } else if (exitAxis === 1) {
-                  const nx: number = ox + rdx * tStep;
-                  const nz: number = oz + rdz * tStep;
+                  const nx: number = ox + rdx * tClamp;
+                  const nz: number = oz + rdz * tClamp;
                   vx = nx >= 0 ? (nx | 0) : Math.floor(nx);
                   vy = stepY > 0 ? by0 + 4 : by0 - 1;
                   vz = nz >= 0 ? (nz | 0) : Math.floor(nz);
+                  if (vx < bx0) {
+                    vx = bx0;
+                  } else if (vx > bx0 + 3) {
+                    vx = bx0 + 3;
+                  }
+                  if (vz < bz0) {
+                    vz = bz0;
+                  } else if (vz > bz0 + 3) {
+                    vz = bz0 + 3;
+                  }
                 } else {
-                  const nx: number = ox + rdx * tStep;
-                  const ny: number = oy + rdy * tStep;
+                  const nx: number = ox + rdx * tClamp;
+                  const ny: number = oy + rdy * tClamp;
                   vx = nx >= 0 ? (nx | 0) : Math.floor(nx);
                   vy = ny >= 0 ? (ny | 0) : Math.floor(ny);
                   vz = stepZ > 0 ? bz0 + 4 : bz0 - 1;
+                  if (vx < bx0) {
+                    vx = bx0;
+                  } else if (vx > bx0 + 3) {
+                    vx = bx0 + 3;
+                  }
+                  if (vy < by0) {
+                    vy = by0;
+                  } else if (vy > by0 + 3) {
+                    vy = by0 + 3;
+                  }
                 }
                 tMaxX = tDeltaX < 1e8 ? (rdx >= 0 ? (vx + 1 - ox) * tDeltaX : (ox - vx) * tDeltaX) : 1e9;
                 tMaxY = tDeltaY < 1e8 ? (rdy >= 0 ? (vy + 1 - oy) * tDeltaY : (oy - vy) * tDeltaY) : 1e9;

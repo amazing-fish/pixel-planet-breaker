@@ -511,7 +511,10 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
 
     const rotations: Array<[number, number, number, number]> = [
       [0, 0, 0, 1], // Identity: pure axis-aligned rays (tDeltaX = tDeltaY = 1e9!)
-      [0.2, 0.35, -0.1, 0.91]
+      [0.2, 0.35, -0.1, 0.91],
+      [0.0, 0.3826834, 0.0, 0.9238795], // Exact 45 deg diagonal around Y
+      [0.2798481, 0.3647052, -0.1159169, 0.8804762], // Oblique corner angle
+      [-0.45, 0.15, 0.25, 0.845]
     ];
     for (const [qx, qy, qz, qw] of rotations) {
       const len = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
@@ -540,10 +543,69 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
       }
     }
 
+    // 3b. Deterministic <1e-4 grazing-boundary regression: isolated voxel adjacent to empty brick exit (exact 45 deg diagonal)
+    const grazeBody = new PlanetPixelBody(body.config);
+    grazeBody.materialGrid.fill(0);
+    grazeBody.hpGrid.fill(0);
+    grazeBody.maxHpGrid.fill(0);
+    // Place single high-contrast solid voxel right past brick x=32 boundary (brick 8..11) at (32, 31, 32)
+    // and another inside BOUND_R (r = 27.5) right next to outer empty brick y=60..63 at (32, 59, 32)
+    const grazeIdx = (32 << 12) | (31 << 6) | 32;
+    const outerIdx = (32 << 12) | (59 << 6) | 32;
+    grazeBody.materialGrid[grazeIdx] = 9;
+    grazeBody.hpGrid[grazeIdx] = 10;
+    grazeBody.maxHpGrid[grazeIdx] = 10;
+    grazeBody.materialGrid[outerIdx] = 9;
+    grazeBody.hpGrid[outerIdx] = 10;
+    grazeBody.maxHpGrid[outerIdx] = 10;
+    // Also place a 1-voxel cluster inside y=31,32 grazing plane along diagonal
+    const grazeIdx2 = (32 << 12) | (32 << 6) | 32;
+    grazeBody.materialGrid[grazeIdx2] = 4;
+    grazeBody.hpGrid[grazeIdx2] = 10;
+    grazeBody.maxHpGrid[grazeIdx2] = 10;
+    // Exercise rebuildBrickOccupancy() from zeroed state
+    grazeBody.brickOccupancy.fill(0);
+    grazeBody.rebuildBrickOccupancy();
+    expect(grazeBody.brickOccupancy[((32 >>> 2) << 8) | ((31 >>> 2) << 4) | (32 >>> 2)]).toBe(1);
+    expect(grazeBody.brickOccupancy[((32 >>> 2) << 8) | ((32 >>> 2) << 4) | (32 >>> 2)]).toBe(1);
+    expect(grazeBody.brickOccupancy[((32 >>> 2) << 8) | ((59 >>> 2) << 4) | (32 >>> 2)]).toBe(1);
+    const grazeBricks = new Uint8Array(grazeBody.brickOccupancy);
+    // Test near-45-degree grazing angles shifted by 2e-5 radians
+    for (const yaw of [Math.PI * 0.25, Math.PI * 0.25 + 2e-5, Math.PI * 0.25 - 2e-5, -Math.PI * 0.25 + 1e-5]) {
+      grazeBody.qx = 0;
+      grazeBody.qy = Math.sin(yaw * 0.5);
+      grazeBody.qz = 0;
+      grazeBody.qw = Math.cos(yaw * 0.5);
+      grazeBody.updateRotationMatrix();
+      grazeBody.dirtyVersion += 1;
+
+      grazeBody.brickOccupancy.set(grazeBricks);
+      cacheSkip.renderLitRotatedPlanet(mockSkip.mainCtx, grazeBody, 200, 200, 120, 0.5, 0, 0);
+      const skipSnap = new Uint8ClampedArray(mockSkip.getLastImage()!.data);
+
+      grazeBody.brickOccupancy.fill(1);
+      grazeBody.dirtyVersion += 1;
+      cacheBrute.renderLitRotatedPlanet(mockBrute.mainCtx, grazeBody, 200, 200, 120, 0.5, 0, 0);
+      const bruteSnap = mockBrute.getLastImage()!.data;
+      let opaqueCount = 0;
+      for (let i = 3; i < skipSnap.length; i += 4) {
+        if (skipSnap[i] === 255) opaqueCount += 1;
+      }
+      expect(opaqueCount).toBeGreaterThan(0);
+      expect(skipSnap).toEqual(bruteSnap);
+    }
+
     // 4. After RLE export -> fresh planet import
     const rle = body.exportCarvedMaskRle();
     const restored = new PlanetPixelBody(body.config);
     restored.applyCarvedMaskRle(rle);
+    for (let i = 0; i < body.brickOccupancy.length; i++) {
+      expect(restored.brickOccupancy[i]).toBe(body.brickOccupancy[i]);
+    }
+
+    // 4b. Verify rebuildBrickOccupancy() restores exact counts from corrupted/zeroed state
+    restored.brickOccupancy.fill(0);
+    restored.rebuildBrickOccupancy();
     for (let i = 0; i < body.brickOccupancy.length; i++) {
       expect(restored.brickOccupancy[i]).toBe(body.brickOccupancy[i]);
     }
