@@ -38,9 +38,9 @@ describe('HarmonyOS ArkUI reactivity and UI-wiring contracts', () => {
 
   it('passes reactive `hud: this.hud!` directly to TopHudBar, AmmoBar, and UpgradeDrawer in GamePage.ets', () => {
     const src = readFileSync(gamePagePath, 'utf8');
-    expect(src).toMatch(/TopHudBar\(\{[\s\S]*?\bhud:\s*this\.hud!/);
-    expect(src).toMatch(/AmmoBar\(\{[\s\S]*?\bhud:\s*this\.hud!/);
-    expect(src).toMatch(/UpgradeDrawer\(\{[\s\S]*?\bhud:\s*this\.hud!/);
+    expect(src).toMatch(/\bTopHudBar\(\{\s*hud:\s*this\.hud!/);
+    expect(src).toMatch(/\bAmmoBar\(\{\s*hud:\s*this\.hud!/);
+    expect(src).toMatch(/\bUpgradeDrawer\(\{\s*hud:\s*this\.hud!/);
     expect(src).toMatch(/this\.GameStage\(\)/);
     expect(src).toMatch(/this\.ControlDeck\(\)/);
   });
@@ -70,12 +70,18 @@ describe('HarmonyOS ArkUI reactivity and UI-wiring contracts', () => {
     const src = readFileSync(upgradeDrawerPath, 'utf8');
     // Weapons ForEach key
     const weaponKey = src.match(/\(item:\s*HudWeaponItem\)\s*=>\s*`[^`]*`/)?.[0] ?? '';
+    expect(weaponKey).toContain('item.unlocked');
+    expect(weaponKey).toContain('item.equipped');
     expect(weaponKey).toContain('item.canAfford');
     expect(weaponKey).toContain('item.prereqMet');
     expect(weaponKey).toContain('item.prereqLabel');
     expect(weaponKey).toContain('item.gcdSec');
     // Facilities ForEach key
     const facilityKey = src.match(/\(item:\s*HudFacilityItem\)\s*=>\s*`[^`]*`/)?.[0] ?? '';
+    expect(facilityKey).toContain('item.level');
+    expect(facilityKey).toContain('item.unlocked');
+    expect(facilityKey).toContain('item.visualCount');
+    expect(facilityKey).toContain('item.milestoneTier');
     expect(facilityKey).toContain('item.canAfford1');
     expect(facilityKey).toContain('item.canAfford10');
     expect(facilityKey).toContain('item.prereqMet');
@@ -85,6 +91,7 @@ describe('HarmonyOS ArkUI reactivity and UI-wiring contracts', () => {
     const upKeys = src.match(/\(item:\s*HudUpgradeItem\)\s*=>\s*`[^`]*`/g) ?? [];
     expect(upKeys.length).toBe(3);
     for (const keyExpr of upKeys) {
+      expect(keyExpr).toContain('item.level');
       expect(keyExpr).toContain('item.canAfford1');
       expect(keyExpr).toContain('item.canAfford10');
       expect(keyExpr).toContain('item.prereqMet');
@@ -95,7 +102,7 @@ describe('HarmonyOS ArkUI reactivity and UI-wiring contracts', () => {
     }
     // Prestige tech button enabled guard & key
     expect(src).toMatch(/\.enabled\(tech\.canAfford\)/);
-    expect(src).toMatch(/\(tech:\s*HudPrestigeTechItem\)\s*=>\s*`[^`]*tech\.canAfford[^`]*tech\.costNext/);
+    expect(src).toMatch(/\(tech:\s*HudPrestigeTechItem\)\s*=>\s*`[^`]*tech\.level[^`]*tech\.canAfford[^`]*tech\.costNext/);
   });
 
   it('binds AmmoBar overdrive charge, active timer, and left-aligned ammo pips cleanly', () => {

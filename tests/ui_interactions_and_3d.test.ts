@@ -265,7 +265,9 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
 
     const sunlitLuma = meanRegionLuma(intactSnapshot, 18, 18, 36, 36);
     const shadowLuma = meanRegionLuma(intactSnapshot, 48, 48, 66, 66);
-    expect(sunlitLuma / Math.max(1, shadowLuma)).toBeGreaterThanOrEqual(1.55);
+    expect(sunlitLuma).toBeGreaterThan(0);
+    expect(shadowLuma).toBeGreaterThan(0);
+    expect(sunlitLuma / shadowLuma).toBeGreaterThanOrEqual(1.55);
 
     // Carve a controlled deep crater on the front face (radius 6, no supernova)
     const frontHit = engine.planet.raycastInwardLocal(0, 0, 1)!;
@@ -300,6 +302,8 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     cache.renderLitRotatedPlanet(mock.mainCtx, engine.planet, 200, 200, 120, 0.10, 0, 0);
     const rotated = mock.getLastImage()!;
     const afterMean = meanRegionLuma(rotated, 0, 0, 83, 83);
-    expect(Math.abs(afterMean - beforeMean) / Math.max(1, beforeMean)).toBeLessThan(0.12);
+    expect(beforeMean).toBeGreaterThan(0);
+    expect(afterMean).toBeGreaterThan(0);
+    expect(Math.abs(afterMean - beforeMean) / beforeMean).toBeLessThan(0.12);
   });
 });
