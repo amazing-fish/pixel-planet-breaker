@@ -277,6 +277,7 @@ export class PlanetPixelBody {
   readonly mineralDensityLevel: number;
 
   readonly materialGrid: Uint8Array = new Uint8Array(VOXEL_COUNT);
+  readonly brickOccupancy: Uint8Array = new Uint8Array(16 * 16 * 16);
   initialSolidIndices: Int32Array = new Int32Array(0);
   readonly hpGrid: Float32Array = new Float32Array(VOXEL_COUNT);
   readonly maxHpGrid: Float32Array = new Float32Array(VOXEL_COUNT);
@@ -515,6 +516,7 @@ export class PlanetPixelBody {
           }
 
           this.materialGrid[idx] = mat;
+          this.brickOccupancy[((z >>> 2) << 8) | ((y >>> 2) << 4) | (x >>> 2)] += 1;
           this.hpGrid[idx] = hpWeight;
           this.goldWeightGrid[idx] = goldWeight;
           this.genRawHpSum += hpWeight;
@@ -1433,6 +1435,10 @@ export class PlanetPixelBody {
         spent += hp;
         this.hpGrid[idx] = 0;
         this.materialGrid[idx] = MAT_VACUUM;
+        const bIdx: number = ((z >>> 2) << 8) | ((y >>> 2) << 4) | (x >>> 2);
+        if (this.brickOccupancy[bIdx] > 0) {
+          this.brickOccupancy[bIdx] -= 1;
+        }
         this.remainingHp = Math.max(0, this.remainingHp - hp);
         const g: number = this.goldWeightGrid[idx];
         this.goldWeightGrid[idx] = 0;
@@ -1562,6 +1568,10 @@ export class PlanetPixelBody {
             const hp: number = this.hpGrid[idx];
             const g: number = this.goldWeightGrid[idx];
             this.materialGrid[idx] = MAT_VACUUM;
+            const bIdx: number = ((z >>> 2) << 8) | ((y >>> 2) << 4) | (x >>> 2);
+            if (this.brickOccupancy[bIdx] > 0) {
+              this.brickOccupancy[bIdx] -= 1;
+            }
             this.hpGrid[idx] = 0;
             this.goldWeightGrid[idx] = 0;
             this.remainingHp = Math.max(0, this.remainingHp - hp);
@@ -1643,6 +1653,7 @@ export class PlanetPixelBody {
 
     const remainingGold: number = this.remainingPixelGold;
     const coreBonusGold: number = this.coreBonusGold;
+    this.brickOccupancy.fill(0);
     this.remainingHp = 0;
     this.remainingPixelGold = 0;
     this.aliveTotalVoxels = 0;
@@ -1721,6 +1732,10 @@ export class PlanetPixelBody {
             const hp: number = this.hpGrid[idx];
             const g: number = this.goldWeightGrid[idx];
             this.materialGrid[idx] = MAT_VACUUM;
+            const bIdx: number = ((z >>> 2) << 8) | ((y >>> 2) << 4) | (x >>> 2);
+            if (this.brickOccupancy[bIdx] > 0) {
+              this.brickOccupancy[bIdx] -= 1;
+            }
             this.hpGrid[idx] = 0;
             this.goldWeightGrid[idx] = 0;
             this.remainingHp = Math.max(0, this.remainingHp - hp);
@@ -1737,5 +1752,22 @@ export class PlanetPixelBody {
     }
     this.refreshInvalidWeakpoints();
     this.dirtyVersion += 1;
+  }
+
+  rebuildBrickOccupancy(): void {
+    this.brickOccupancy.fill(0);
+    for (let z = 0; z < VOXEL_DIM; z++) {
+      const bz: number = (z >>> 2) << 8;
+      const zOff: number = z << 12;
+      for (let y = 0; y < VOXEL_DIM; y++) {
+        const bzy: number = bz | ((y >>> 2) << 4);
+        const zyOff: number = zOff | (y << 6);
+        for (let x = 0; x < VOXEL_DIM; x++) {
+          if (this.materialGrid[zyOff | x] !== MAT_VACUUM) {
+            this.brickOccupancy[bzy | (x >>> 2)] += 1;
+          }
+        }
+      }
+    }
   }
 }
