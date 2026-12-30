@@ -49,6 +49,7 @@ export interface IOffscreenCanvas {
   height: number;
   getContext2D(): ICanvas2D;
   getSource(): Object;
+  dispose?(): void;
 }
 
 export type OffscreenCanvasFactory = (width: number, height: number) => IOffscreenCanvas;

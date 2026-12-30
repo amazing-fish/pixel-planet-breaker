@@ -30,8 +30,8 @@ type UpgradeFilter = 'all' | UpgradeCategory;
 const storage = new WebSaveStorage();
 const audio = new WebAudioSynth();
 const saved = storage.load();
-const engine = new GameEngine(saved ?? undefined);
-const renderer = new PixelCanvasRenderer(createWebOffscreenCanvas);
+const engine = new GameEngine(saved ?? undefined, 987654321, true);
+const renderer = new PixelCanvasRenderer(createWebOffscreenCanvas, 'high');
 renderer.attachEngineEvents(engine);
 
 engine.setSaveCallback((data) => storage.save(data));
@@ -128,13 +128,6 @@ function showOfflineModal(cappedSec: number, goldEarned: number, _planetsAdvance
   modalOffline.classList.remove('hidden');
 }
 
-if (saved) {
-  const off = engine.applyOfflineCalculation(Date.now());
-  if (off.tampered || off.goldEarned > 0) {
-    showOfflineModal(off.cappedSec, off.goldEarned, off.planetsAdvanced, off.tampered);
-  }
-}
-
 function resizeCanvas(): void {
   const rect = canvasWrap.getBoundingClientRect();
   const w = Math.max(120, Math.floor(rect.width));
@@ -162,14 +155,14 @@ function resizeCanvas(): void {
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
-// 3D Trackball Gesture Arbitration + hover reticle aiming
+// 3D Trackball Gesture Arbitration + clean turret aiming (no hover/tap circles)
 canvas.addEventListener('pointerdown', (e: PointerEvent) => {
   audio.unlock();
   canvas.setPointerCapture(e.pointerId);
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const py = e.clientY - rect.top;
-  engine.setHoverPosition(px, py, true);
+  engine.aimLauncherAt(px, py);
   engine.onPointerDown(e.pointerId, px, py);
 });
 
@@ -177,7 +170,7 @@ canvas.addEventListener('pointermove', (e: PointerEvent) => {
   const rect = canvas.getBoundingClientRect();
   const px = e.clientX - rect.left;
   const py = e.clientY - rect.top;
-  engine.setHoverPosition(px, py, true);
+  engine.aimLauncherAt(px, py);
   engine.onPointerMove(e.pointerId, px, py);
 });
 
@@ -862,4 +855,41 @@ function loop(nowMs: number): void {
 
   requestAnimationFrame(loop);
 }
-requestAnimationFrame(loop);
+
+const elBootLoader = document.getElementById('boot-loader');
+const elLoaderStage = document.getElementById('loader-stage');
+const elLoaderFill = document.getElementById('loader-bar-fill') as HTMLDivElement | null;
+const elLoaderPct = document.getElementById('loader-pct');
+
+function updateBootUi(pct: number, text: string): void {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  if (elLoaderFill) elLoaderFill.style.width = `${clamped}%`;
+  if (elLoaderPct) elLoaderPct.textContent = `${clamped}%`;
+  if (elLoaderStage) elLoaderStage.textContent = text;
+}
+
+function stepBoot(): void {
+  if (!engine.planet.isGenerationComplete()) {
+    const progress = engine.stepInitialPlanetLoad(12);
+    const pct = 20 + progress * 75;
+    updateBootUi(pct, `构建 3D 体素星球... ${Math.round(progress * 100)}%`);
+    requestAnimationFrame(stepBoot);
+    return;
+  }
+
+  if (saved) {
+    const off = engine.applyOfflineCalculation(Date.now());
+    if (off.tampered || off.goldEarned > 0) {
+      showOfflineModal(off.cappedSec, off.goldEarned, off.planetsAdvanced, off.tampered);
+    }
+  }
+  latestHud = engine.buildHudSnapshot();
+  renderHud(latestHud);
+  updateBootUi(100, '进入星域...');
+  if (elBootLoader) {
+    elBootLoader.classList.add('hidden');
+  }
+  lastFrameMs = performance.now();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(stepBoot);

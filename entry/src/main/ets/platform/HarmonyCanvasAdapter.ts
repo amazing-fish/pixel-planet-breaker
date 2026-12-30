@@ -20,6 +20,12 @@ class ArkGradientAdapter implements IGradient {
 class ArkCanvas2DAdapter implements ICanvas2D {
   private ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
   private onMutate: (() => void) | null;
+  private shadowFill: string | null = null;
+  private shadowStroke: string | null = null;
+  private shadowLineWidth: number = -1;
+  private shadowAlpha: number = -1;
+  private shadowFont: string | null = null;
+  private shadowSmooth: boolean | null = null;
 
   constructor(
     ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
@@ -35,34 +41,79 @@ class ArkCanvas2DAdapter implements ICanvas2D {
     }
   }
 
+  private resetShadowState(): void {
+    this.shadowFill = null;
+    this.shadowStroke = null;
+    this.shadowLineWidth = -1;
+    this.shadowAlpha = -1;
+    this.shadowFont = null;
+    this.shadowSmooth = null;
+  }
+
   get fillStyle(): string | IGradient {
     return this.ctx.fillStyle as string;
   }
   set fillStyle(val: string | IGradient) {
     if (val instanceof ArkGradientAdapter) {
+      this.shadowFill = null;
       this.ctx.fillStyle = val.raw();
     } else {
-      this.ctx.fillStyle = val as string;
+      const s: string = val as string;
+      if (s === this.shadowFill) {
+        return;
+      }
+      this.shadowFill = s;
+      this.ctx.fillStyle = s;
     }
   }
 
   get strokeStyle(): string { return this.ctx.strokeStyle as string; }
-  set strokeStyle(val: string) { this.ctx.strokeStyle = val; }
+  set strokeStyle(val: string) {
+    if (val === this.shadowStroke) {
+      return;
+    }
+    this.shadowStroke = val;
+    this.ctx.strokeStyle = val;
+  }
 
   get lineWidth(): number { return this.ctx.lineWidth; }
-  set lineWidth(val: number) { this.ctx.lineWidth = val; }
+  set lineWidth(val: number) {
+    if (val === this.shadowLineWidth) {
+      return;
+    }
+    this.shadowLineWidth = val;
+    this.ctx.lineWidth = val;
+  }
 
   get globalAlpha(): number { return this.ctx.globalAlpha; }
-  set globalAlpha(val: number) { this.ctx.globalAlpha = val; }
+  set globalAlpha(val: number) {
+    if (val === this.shadowAlpha) {
+      return;
+    }
+    this.shadowAlpha = val;
+    this.ctx.globalAlpha = val;
+  }
 
   get globalCompositeOperation(): string { return this.ctx.globalCompositeOperation; }
   set globalCompositeOperation(val: string) { this.ctx.globalCompositeOperation = val; }
 
   get imageSmoothingEnabled(): boolean { return this.ctx.imageSmoothingEnabled; }
-  set imageSmoothingEnabled(val: boolean) { this.ctx.imageSmoothingEnabled = val; }
+  set imageSmoothingEnabled(val: boolean) {
+    if (val === this.shadowSmooth) {
+      return;
+    }
+    this.shadowSmooth = val;
+    this.ctx.imageSmoothingEnabled = val;
+  }
 
   get font(): string { return this.ctx.font; }
-  set font(val: string) { this.ctx.font = val; }
+  set font(val: string) {
+    if (val === this.shadowFont) {
+      return;
+    }
+    this.shadowFont = val;
+    this.ctx.font = val;
+  }
 
   get textAlign(): string { return this.ctx.textAlign; }
   set textAlign(val: string) { this.ctx.textAlign = val as CanvasTextAlign; }
@@ -70,8 +121,14 @@ class ArkCanvas2DAdapter implements ICanvas2D {
   get textBaseline(): string { return this.ctx.textBaseline; }
   set textBaseline(val: string) { this.ctx.textBaseline = val as CanvasTextBaseline; }
 
-  save(): void { this.ctx.save(); }
-  restore(): void { this.ctx.restore(); }
+  save(): void {
+    this.resetShadowState();
+    this.ctx.save();
+  }
+  restore(): void {
+    this.resetShadowState();
+    this.ctx.restore();
+  }
   translate(x: number, y: number): void { this.ctx.translate(x, y); }
   rotate(angle: number): void { this.ctx.rotate(angle); }
   scale(x: number, y: number): void { this.ctx.scale(x, y); }
@@ -161,6 +218,14 @@ class ArkOffscreenCanvasAdapter implements IOffscreenCanvas {
       this.dirty = false;
     }
     return this.cachedBitmap;
+  }
+
+  dispose(): void {
+    if (this.cachedBitmap !== null) {
+      this.cachedBitmap.close();
+      this.cachedBitmap = null;
+    }
+    this.dirty = true;
   }
 }
 

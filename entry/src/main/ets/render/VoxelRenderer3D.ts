@@ -373,16 +373,24 @@ export function drawPixelRing(
   if (radius <= 0.5) return;
   const step: number = Math.max(1, Math.round(pxStep));
   const block: number = Math.max(step, Math.round(thickness / step) * step);
-  const segs: number = Math.max(12, Math.min(72, Math.ceil((Math.PI * 2 * radius) / Math.max(2, step * 1.15))));
+  const segs: number = 16;
   const prevAlpha: number = ctx.globalAlpha;
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = block;
+  ctx.beginPath();
   for (let i = 0; i < segs; i++) {
     const a: number = (i / segs) * Math.PI * 2;
     const px: number = Math.round((cx + Math.cos(a) * radius) / step) * step;
     const py: number = Math.round((cy + Math.sin(a) * radius) / step) * step;
-    ctx.fillRect(px - block * 0.5, py - block * 0.5, block, block);
+    if (i === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
   }
+  ctx.closePath();
+  ctx.stroke();
   ctx.globalAlpha = prevAlpha;
 }
 
@@ -401,14 +409,21 @@ export function drawPixelArc(
   if (span <= 0.02 || radius <= 0.5) return;
   const step: number = Math.max(1, Math.round(pxStep));
   const block: number = Math.max(step, Math.round(thickness / step) * step);
-  const segs: number = Math.max(3, Math.ceil((span * radius) / Math.max(2, step)));
-  ctx.fillStyle = color;
+  const segs: number = Math.max(4, Math.min(20, Math.ceil((span * radius) / Math.max(4, step * 3))));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = block;
+  ctx.beginPath();
   for (let i = 0; i <= segs; i++) {
     const a: number = startAng + (i / segs) * span;
     const px: number = Math.round((cx + Math.cos(a) * radius) / step) * step;
     const py: number = Math.round((cy + Math.sin(a) * radius) / step) * step;
-    ctx.fillRect(px - block * 0.5, py - block * 0.5, block, block);
+    if (i === 0) {
+      ctx.moveTo(px, py);
+    } else {
+      ctx.lineTo(px, py);
+    }
   }
+  ctx.stroke();
 }
 
 export function drawPixelBeam(
@@ -424,31 +439,32 @@ export function drawPixelBeam(
   alpha: number = 1
 ): void {
   const step: number = Math.max(2, Math.round(pxStep));
-  const dx: number = x1 - x0;
-  const dy: number = y1 - y0;
-  const dist: number = Math.sqrt(dx * dx + dy * dy);
-  if (dist < 1) return;
+  const sx: number = Math.round(x0 / step) * step;
+  const sy: number = Math.round(y0 / step) * step;
+  const ex: number = Math.round(x1 / step) * step;
+  const ey: number = Math.round(y1 / step) * step;
+  const dx: number = ex - sx;
+  const dy: number = ey - sy;
+  if (dx * dx + dy * dy < 1) return;
 
-  const steps: number = Math.max(2, Math.ceil(dist / step));
   const outerSize: number = Math.max(step, Math.round(width / step) * step);
-  const coreSize: number = Math.max(1, Math.floor(outerSize * 0.5));
+  const coreSize: number = Math.max(1, Math.floor(outerSize * 0.45));
 
   const prevAlpha: number = ctx.globalAlpha;
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = outerColor;
-  for (let i = 0; i <= steps; i++) {
-    const t: number = i / steps;
-    const px: number = Math.round((x0 + dx * t) / step) * step;
-    const py: number = Math.round((y0 + dy * t) / step) * step;
-    ctx.fillRect(px - outerSize * 0.5, py - outerSize * 0.5, outerSize, outerSize);
-  }
-  ctx.fillStyle = coreColor;
-  for (let i = 0; i <= steps; i++) {
-    const t: number = i / steps;
-    const px: number = Math.round((x0 + dx * t) / step) * step;
-    const py: number = Math.round((y0 + dy * t) / step) * step;
-    ctx.fillRect(px - coreSize * 0.5, py - coreSize * 0.5, coreSize, coreSize);
-  }
+  ctx.strokeStyle = outerColor;
+  ctx.lineWidth = outerSize;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.stroke();
+
+  ctx.strokeStyle = coreColor;
+  ctx.lineWidth = coreSize;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.stroke();
   ctx.globalAlpha = prevAlpha;
 }
 

@@ -14,7 +14,8 @@ import {
 } from '../core/simulation/GameEngine';
 import { ObjectPool } from './ObjectPool';
 import { PlanetLightingCache } from './PlanetLightingCache';
-import { ICanvas2D, IGradient, OffscreenCanvasFactory, rgbToCss } from './RenderTypes';
+import { AdaptiveQualityGovernor, QualityTier, RenderQualityProfile } from './RenderQuality';
+import { ICanvas2D, IGradient, IOffscreenCanvas, OffscreenCanvasFactory, rgbToCss } from './RenderTypes';
 import { VfxController } from './VfxController';
 import {
   buildAeroCarrierModel,
@@ -39,7 +40,6 @@ import {
   Mat3,
   VoxelRenderer3D,
   createMat3,
-  drawPixelArc,
   drawPixelBeam,
   drawPixelBracket,
   drawPixelRing,
@@ -56,37 +56,25 @@ interface StarPoint {
   color: string;
 }
 
-interface CraterAfterglow {
-  active: boolean;
-  localX: number;
-  localY: number;
-  localZ: number;
-  life: number;
-  maxLife: number;
-  radius: number;
-  color: string;
-}
-
 const CYAN_RGB: RgbColor = { r: 110, g: 242, b: 214 };
 const GOLD_RGB: RgbColor = { r: 255, g: 229, b: 110 };
 const STAR_COLORS: string[] = ['#E6E2FF', '#A7D8FF', '#FFE6B3', '#C9A8FF', '#91F2E4'];
 
 export class PixelCanvasRenderer {
   readonly lightingCache: PlanetLightingCache;
+  readonly qualityGovernor: AdaptiveQualityGovernor;
   readonly pool: ObjectPool = new ObjectPool();
   readonly vfx: VfxController = new VfxController();
+  private readonly createOffscreenCanvas: OffscreenCanvasFactory;
   private readonly voxel3d: VoxelRenderer3D = new VoxelRenderer3D();
   private readonly tmpMat: Mat3 = createMat3();
   private readonly stars: StarPoint[] = [];
   private readonly dimStarsByColor: StarPoint[][] = [];
   private readonly brightStars: StarPoint[] = [];
-  private readonly afterglows: CraterAfterglow[] = [];
-  private afterglowCursor: number = 0;
   private richPopupCooldown: number = 0;
 
-  private cachedBgGrad: IGradient | null = null;
-  private cachedNebMainGrad: IGradient | null = null;
-  private cachedNebAccentGrad: IGradient | null = null;
+  private bgCanvas: IOffscreenCanvas | null = null;
+  private bgCtx: ICanvas2D | null = null;
   private cachedHaloGrad: IGradient | null = null;
   private lastBgW: number = -1;
   private lastBgH: number = -1;
@@ -97,30 +85,14 @@ export class PixelCanvasRenderer {
   private lastBgHaloInner: string = '';
   private lastBgHaloOuter: string = '';
   private lastBgOverdrive: boolean = false;
-  private lastBgCtx: ICanvas2D | null = null;
+  private lastHaloCtx: ICanvas2D | null = null;
 
-  constructor(createOffscreenCanvas: OffscreenCanvasFactory) {
-    this.lightingCache = new PlanetLightingCache(createOffscreenCanvas);
+  constructor(createOffscreenCanvas: OffscreenCanvasFactory, initialTier: QualityTier = 'balanced') {
+    this.createOffscreenCanvas = createOffscreenCanvas;
+    this.qualityGovernor = new AdaptiveQualityGovernor(initialTier);
+    const profile: RenderQualityProfile = this.qualityGovernor.getProfile();
+    this.lightingCache = new PlanetLightingCache(createOffscreenCanvas, profile.planetRenderSize);
     this.initStarfield();
-    for (let i = 0; i < 8; i++) {
-      this.afterglows.push({
-        active: false, localX: 32, localY: 32, localZ: 32,
-        life: 0, maxLife: 0.38, radius: 10, color: '#FFA852'
-      });
-    }
-  }
-
-  private spawnAfterglow(lx: number, ly: number, lz: number, radius: number, color: string): void {
-    const slot: CraterAfterglow = this.afterglows[this.afterglowCursor];
-    this.afterglowCursor = (this.afterglowCursor + 1) % this.afterglows.length;
-    slot.active = true;
-    slot.localX = lx;
-    slot.localY = ly;
-    slot.localZ = lz;
-    slot.life = 0.38;
-    slot.maxLife = 0.38;
-    slot.radius = radius;
-    slot.color = color;
   }
 
   private initStarfield(): void {
@@ -176,9 +148,11 @@ export class PixelCanvasRenderer {
     }));
 
     unsubs.push(engine.bus.craterCarved.on((p) => {
-      const count: number = p.isManual
-        ? Math.min(34, Math.max(12, Math.floor(p.pixelsRemoved * 0.18) + 10))
-        : Math.min(6, Math.max(2, Math.floor(p.pixelsRemoved * 0.08) + 1));
+      const pScale: number = this.qualityGovernor.getProfile().particleScale;
+      const baseCount: number = p.isManual
+        ? Math.min(30, Math.max(10, Math.floor(p.pixelsRemoved * 0.16) + 8))
+        : Math.min(5, Math.max(1, Math.floor(p.pixelsRemoved * 0.06) + 1));
+      const count: number = Math.max(1, Math.round(baseCount * pScale));
 
       // Directional 3D surface-normal ejecta cone (75% outward plume, 25% wide sparks)
       const normalAng: number = Math.atan2(p.worldNy, p.worldNx);
@@ -209,40 +183,32 @@ export class PixelCanvasRenderer {
 
       if (p.isManual) {
         let push: number = 18;
-        let glowCol: string = '#78F8E0';
         if (p.weaponId === 'singularity') {
           this.pool.vacuumAllGems();
           this.pool.spawnShockwave(p.worldX, p.worldY, 6, 92, 0.58, '#C975FF', 4.0);
           this.pool.spawnShockwave(p.worldX, p.worldY, 2, 52, 0.36, '#8EF9FF', 2.4);
           this.vfx.addTrauma(0.42);
           push = 65;
-          glowCol = '#C975FF';
         } else if (p.weaponId === 'meteor') {
           this.pool.spawnShockwave(p.worldX, p.worldY, 4, 72, 0.45, '#FF5D73', 4.0);
           this.pool.spawnShockwave(p.worldX, p.worldY, 2, 40, 0.28, '#FFE56E', 2.6);
           this.vfx.addTrauma(0.36);
           push = 75;
-          glowCol = '#FF7A45';
         } else if (p.weaponId === 'drill') {
-          this.pool.spawnShockwave(p.worldX, p.worldY, 2, 34, 0.3, '#FFA852', 2.8);
           this.vfx.addTrauma(0.18);
           push = 35;
-          glowCol = '#FFA852';
         } else if (p.weaponId === 'cluster') {
-          this.pool.spawnShockwave(p.worldX, p.worldY, 3, 42, 0.32, '#F6C453', 2.6);
           this.vfx.addTrauma(0.14);
           push = 30;
-          glowCol = '#F6C453';
         } else {
-          this.pool.spawnShockwave(p.worldX, p.worldY, 2, 22, 0.22, '#78F8E0', 2.0);
+          // Gravel impact uses crisp directional debris sparks instead of an expanding tap ring
           this.vfx.addTrauma(0.08);
           push = 18;
         }
 
-        // Physical knockback jolt opposite impact normal + rotating fresh crater ember glow
+        // Physical knockback jolt opposite impact normal
         this.vfx.addPlanetImpulse(-p.worldNx * push, -p.worldNy * push);
-        this.spawnAfterglow(p.localX, p.localY, p.localZ, Math.max(8, p.radius * 1.4), glowCol);
-        this.vfx.triggerHitFlash(0.06);
+        this.vfx.triggerHitFlash(0.055);
         this.vfx.triggerHitstop(p.hitstopSec);
 
         const dmgText: string = p.damageDealt >= 1000
@@ -354,9 +320,11 @@ export class PixelCanvasRenderer {
       this.vfx.triggerSupernovaFlash();
       const cx: number = engine.viewport.planetCx;
       const cy: number = engine.viewport.planetCy;
+      const pScale: number = this.qualityGovernor.getProfile().particleScale;
+      const burstCount: number = Math.max(18, Math.round(42 * pScale));
       this.pool.spawnShockwave(cx, cy, 8, engine.viewport.planetDrawRadius * 2.5, 0.95, '#FFF3B0', 5.0);
       this.pool.spawnShockwave(cx, cy, 4, engine.viewport.planetDrawRadius * 1.9, 0.65, '#6EF2D6', 3.2);
-      for (let i = 0; i < 65; i++) {
+      for (let i = 0; i < burstCount; i++) {
         const ang: number = Math.random() * Math.PI * 2;
         const spd: number = 90 + Math.random() * 340;
         this.pool.spawnParticle(cx, cy, Math.cos(ang) * spd, Math.sin(ang) * spd, 3 + Math.random() * 4.5, 0.65 + Math.random() * 0.65, i % 2 === 0 ? 0xfff0a0 : 0x6ef2d6, 0, 0.95, true);
@@ -370,7 +338,9 @@ export class PixelCanvasRenderer {
         : (p.rewardType === 'double_production' ? '双倍产能 30s!' : '全设施超频 15s!');
       this.pool.spawnShockwave(p.worldX, p.worldY, 4, 72, 0.48, '#6EF2D6', 3.0);
       this.pool.spawnText(p.worldX, p.worldY - 12, label, '#6EF2D6', 1.25, 1.35, true);
-      for (let i = 0; i < 18; i++) {
+      const pScale: number = this.qualityGovernor.getProfile().particleScale;
+      const evCount: number = Math.max(8, Math.round(18 * pScale));
+      for (let i = 0; i < evCount; i++) {
         const ang: number = Math.random() * Math.PI * 2;
         const spd: number = 50 + Math.random() * 140;
         this.pool.spawnParticle(p.worldX, p.worldY, Math.cos(ang) * spd, Math.sin(ang) * spd, 3, 0.55, 0x6ef2d6, 0, 0.94, true);
@@ -397,17 +367,11 @@ export class PixelCanvasRenderer {
   }
 
   renderFrame(ctx: ICanvas2D, engine: GameEngine, dt: number): void {
+    const profile: RenderQualityProfile = this.qualityGovernor.recordFrameDt(dt);
+    this.lightingCache.setRenderSize(profile.planetRenderSize);
+
     if (this.richPopupCooldown > 0) {
       this.richPopupCooldown = Math.max(0, this.richPopupCooldown - dt);
-    }
-
-    for (let i = 0; i < this.afterglows.length; i++) {
-      if (this.afterglows[i].active) {
-        this.afterglows[i].life -= dt;
-        if (this.afterglows[i].life <= 0) {
-          this.afterglows[i].active = false;
-        }
-      }
     }
 
     this.emitProjectileTrailParticles(engine.projectiles);
@@ -432,8 +396,8 @@ export class PixelCanvasRenderer {
     const overdrive: boolean = engine.overdriveActiveSec > 0;
     const pxStep: number = Math.max(2, Math.round(drawR / 78));
 
-    // Layer 1: Deep Space backdrop + pixel starfield + atmospheric halo (keep backdrop/compass anchored!)
-    this.drawDeepSpaceLayer(ctx, w, h, cx, cy, pCx, pCy, drawR, engine.elapsedTime, palette, overdrive);
+    // Layer 1: Cached static deep-space backdrop + twinkling stars + atmospheric halo
+    this.drawDeepSpaceLayer(ctx, w, h, cx, cy, pCx, pCy, drawR, engine.elapsedTime, palette, overdrive, profile);
 
     ctx.save();
     const shake = this.vfx.getShakeOffset();
@@ -444,15 +408,15 @@ export class PixelCanvasRenderer {
     }
 
     // Back hemisphere 3D voxel orbiting facilities (Z-sorted behind planet)
-    this.drawFacilitiesHalf(ctx, engine, pCx, pCy, drawR, scorch, pxStep, false);
+    this.drawFacilitiesHalf(ctx, engine, pCx, pCy, drawR, scorch, pxStep, false, profile.dysonSegments);
 
-    // Layer 2: True 3D Voxel Planet via DDA raycasting (recoils with damped spring!)
+    // Layer 2: True 3D Voxel Planet via adaptive DDA raycasting (smooth radial outer normals!)
     if (engine.supernovaPhase !== 'exploding') {
       const instability: number = engine.supernovaPhase === 'instability'
         ? Math.max(0, 1 - engine.supernovaTimer / 0.55)
         : 0;
-      const jitterX: number = instability > 0 ? (Math.random() - 0.5) * instability * 5.5 : 0;
-      const jitterY: number = instability > 0 ? (Math.random() - 0.5) * instability * 5.5 : 0;
+      const jitterX: number = instability > 0 ? (Math.random() - 0.5) * instability * 5.0 : 0;
+      const jitterY: number = instability > 0 ? (Math.random() - 0.5) * instability * 5.0 : 0;
 
       this.lightingCache.renderLitRotatedPlanet(
         ctx,
@@ -461,32 +425,18 @@ export class PixelCanvasRenderer {
         pCy + jitterY,
         drawR,
         engine.elapsedTime,
-        this.vfx.hitFlashTimer / 0.065,
-        instability
+        this.vfx.hitFlashTimer / 0.055,
+        instability,
+        profile.raycastMinIntervalSec
       );
-
-      // Fresh crater glowing ember afterglow rings rotating right on the 3D surface
-      for (let i = 0; i < this.afterglows.length; i++) {
-        const ag: CraterAfterglow = this.afterglows[i];
-        if (!ag.active) continue;
-        const p3 = engine.planet.localToWorld3D(ag.localX, ag.localY, ag.localZ, pCx, pCy, drawR);
-        if (!p3.visibleFront) continue;
-        const ratio: number = Math.max(0, ag.life / ag.maxLife);
-        drawPixelRing(ctx, p3.x, p3.y, ag.radius * (0.7 + (1 - ratio) * 0.4), pxStep, pxStep, ag.color, ratio * 0.8);
-      }
     }
 
     // Front hemisphere 3D voxel orbiting facilities + grounded hive/spiders
-    this.drawFacilitiesHalf(ctx, engine, pCx, pCy, drawR, scorch, pxStep, true);
+    this.drawFacilitiesHalf(ctx, engine, pCx, pCy, drawR, scorch, pxStep, true, profile.dysonSegments);
 
     // Pixel-stepped 3D surface weakpoint markers
     if (engine.supernovaPhase === 'idle') {
       this.drawWeakpoints(ctx, engine, pCx, pCy, drawR, pxStep);
-    }
-
-    // Pixel-stepped hover aiming reticle
-    if (engine.hoverActive && engine.supernovaPhase === 'idle') {
-      this.drawHoverReticle(ctx, engine, pxStep);
     }
 
     // 3D voxel cosmic event UFO / Comet
@@ -503,15 +453,6 @@ export class PixelCanvasRenderer {
     this.drawVfxLayer(ctx, pxStep);
 
     ctx.restore();
-
-    // Subtle golden edge vignette while Auto-Overdrive is active
-    if (overdrive) {
-      const vig = ctx.createRadialGradient(cx, cy, drawR * 1.15, cx, cy, Math.max(w, h) * 0.72);
-      vig.addColorStop(0.0, 'rgba(255, 224, 96, 0.0)');
-      vig.addColorStop(1.0, `rgba(255, 196, 56, ${(0.12 + 0.06 * Math.sin(engine.elapsedTime * 10)).toFixed(3)})`);
-      ctx.fillStyle = vig;
-      ctx.fillRect(0, 0, w, h);
-    }
 
     // Supernova flash
     if (this.vfx.supernovaFlashAlpha > 0.01) {
@@ -600,59 +541,117 @@ export class PixelCanvasRenderer {
     drawR: number,
     t: number,
     palette: PlanetPalette,
-    overdrive: boolean
+    overdrive: boolean,
+    profile: RenderQualityProfile
   ): void {
-    const mainR: number = Math.max(w, h) * 0.58;
-    const accX: number = cx - drawR * 1.15;
-    const accY: number = cy - drawR * 0.85;
-    const accR: number = Math.max(w, h) * 0.36;
-    const haloR: number = drawR * 1.34;
+    const bw: number = Math.max(1, Math.round(w));
+    const bh: number = Math.max(1, Math.round(h));
     const rCx: number = Math.round(cx);
     const rCy: number = Math.round(cy);
     const rDrawR: number = Math.round(drawR);
+    const haloR: number = drawR * 1.32;
 
-    if (
-      ctx !== this.lastBgCtx ||
-      w !== this.lastBgW ||
-      h !== this.lastBgH ||
+    const needsBgRebuild: boolean =
+      this.bgCanvas === null ||
+      this.bgCtx === null ||
+      bw !== this.lastBgW ||
+      bh !== this.lastBgH ||
       rCx !== this.lastBgCx ||
       rCy !== this.lastBgCy ||
       rDrawR !== this.lastBgDrawR ||
       palette.bgAccent !== this.lastBgAccent ||
       palette.haloInner !== this.lastBgHaloInner ||
       palette.haloOuter !== this.lastBgHaloOuter ||
-      overdrive !== this.lastBgOverdrive ||
-      this.cachedBgGrad === null ||
-      this.cachedNebMainGrad === null ||
-      this.cachedNebAccentGrad === null ||
-      this.cachedHaloGrad === null
-    ) {
-      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      overdrive !== this.lastBgOverdrive;
+
+    if (needsBgRebuild) {
+      if (this.bgCanvas === null || this.bgCanvas.width !== bw || this.bgCanvas.height !== bh) {
+        if (this.bgCanvas !== null && this.bgCanvas.dispose !== undefined) {
+          this.bgCanvas.dispose();
+        }
+        this.bgCanvas = this.createOffscreenCanvas(bw, bh);
+        this.bgCtx = this.bgCanvas.getContext2D();
+      }
+      const bctx: ICanvas2D = this.bgCtx!;
+      bctx.imageSmoothingEnabled = false;
+
+      const bg = bctx.createLinearGradient(0, 0, 0, bh);
       bg.addColorStop(0.0, '#050510');
       bg.addColorStop(0.52, overdrive ? '#160f24' : '#0a091b');
       bg.addColorStop(1.0, '#060614');
-      this.cachedBgGrad = bg;
+      bctx.fillStyle = bg;
+      bctx.fillRect(0, 0, bw, bh);
 
-      const nebMain = ctx.createRadialGradient(cx, cy, drawR * 0.25, cx, cy, mainR);
+      const mainR: number = Math.max(bw, bh) * 0.58;
+      const nebMain = bctx.createRadialGradient(cx, cy, drawR * 0.25, cx, cy, mainR);
       nebMain.addColorStop(0.0, overdrive ? 'rgba(247, 200, 96, 0.16)' : palette.bgAccent);
       nebMain.addColorStop(0.55, 'rgba(34, 42, 86, 0.08)');
       nebMain.addColorStop(1.0, 'rgba(8, 7, 22, 0.0)');
-      this.cachedNebMainGrad = nebMain;
+      const mX0: number = Math.max(0, Math.floor(cx - mainR));
+      const mY0: number = Math.max(0, Math.floor(cy - mainR));
+      const mX1: number = Math.min(bw, Math.ceil(cx + mainR));
+      const mY1: number = Math.min(bh, Math.ceil(cy + mainR));
+      if (mX1 > mX0 && mY1 > mY0) {
+        bctx.fillStyle = nebMain;
+        bctx.fillRect(mX0, mY0, mX1 - mX0, mY1 - mY0);
+      }
 
-      const nebAccent = ctx.createRadialGradient(accX, accY, 8, accX, accY, accR);
+      const accX: number = cx - drawR * 1.15;
+      const accY: number = cy - drawR * 0.85;
+      const accR: number = Math.max(bw, bh) * 0.36;
+      const nebAccent = bctx.createRadialGradient(accX, accY, 8, accX, accY, accR);
       nebAccent.addColorStop(0.0, 'rgba(92, 128, 224, 0.075)');
       nebAccent.addColorStop(1.0, 'rgba(8, 7, 22, 0.0)');
-      this.cachedNebAccentGrad = nebAccent;
+      const aX0: number = Math.max(0, Math.floor(accX - accR));
+      const aY0: number = Math.max(0, Math.floor(accY - accR));
+      const aX1: number = Math.min(bw, Math.ceil(accX + accR));
+      const aY1: number = Math.min(bh, Math.ceil(accY + accR));
+      if (aX1 > aX0 && aY1 > aY0) {
+        bctx.fillStyle = nebAccent;
+        bctx.fillRect(aX0, aY0, aX1 - aX0, aY1 - aY0);
+      }
 
-      // Origin-centered halo gradient translated to (haloCx, haloCy) avoids rebuilding during recoil
-      const halo = ctx.createRadialGradient(0, 0, drawR * 0.90, 0, 0, haloR);
-      halo.addColorStop(0.0, overdrive ? 'rgba(247, 215, 116, 0.28)' : palette.haloInner);
-      halo.addColorStop(0.55, overdrive ? 'rgba(255, 160, 62, 0.08)' : palette.bgAccent);
-      halo.addColorStop(1.0, palette.haloOuter);
-      this.cachedHaloGrad = halo;
+      // Bake subtle overdrive vignette directly into cached backdrop
+      if (overdrive) {
+        const vig = bctx.createRadialGradient(cx, cy, drawR * 1.15, cx, cy, Math.max(bw, bh) * 0.72);
+        vig.addColorStop(0.0, 'rgba(255, 224, 96, 0.0)');
+        vig.addColorStop(1.0, 'rgba(255, 196, 56, 0.14)');
+        bctx.fillStyle = vig;
+        bctx.fillRect(0, 0, bw, bh);
+      }
 
-      this.lastBgW = w;
-      this.lastBgH = h;
+      // Bake all dim static stars into bgCanvas
+      bctx.globalAlpha = 0.36;
+      for (let c = 0; c < this.dimStarsByColor.length; c++) {
+        const bucket: StarPoint[] = this.dimStarsByColor[c];
+        if (bucket.length === 0) continue;
+        bctx.fillStyle = STAR_COLORS[c];
+        for (let i = 0; i < bucket.length; i++) {
+          const s: StarPoint = bucket[i];
+          bctx.fillRect(Math.round(s.xNorm * bw), Math.round(s.yNorm * bh), 1, 1);
+        }
+      }
+      bctx.globalAlpha = 1;
+
+      // Bake subtle orbital compass ring & cardinal ticks
+      const ringR: number = drawR * 1.38;
+      bctx.strokeStyle = overdrive ? 'rgba(247, 215, 116, 0.14)' : 'rgba(148, 178, 255, 0.065)';
+      bctx.lineWidth = 1;
+      bctx.beginPath();
+      bctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      bctx.stroke();
+
+      bctx.strokeStyle = overdrive ? 'rgba(247, 215, 116, 0.26)' : 'rgba(148, 178, 255, 0.14)';
+      for (let k = 0; k < 4; k++) {
+        const ang: number = k * Math.PI * 0.5;
+        bctx.beginPath();
+        bctx.moveTo(cx + Math.cos(ang) * (ringR - 4), cy + Math.sin(ang) * (ringR - 4));
+        bctx.lineTo(cx + Math.cos(ang) * (ringR + 5), cy + Math.sin(ang) * (ringR + 5));
+        bctx.stroke();
+      }
+
+      this.lastBgW = bw;
+      this.lastBgH = bh;
       this.lastBgCx = rCx;
       this.lastBgCy = rCy;
       this.lastBgDrawR = rDrawR;
@@ -660,49 +659,28 @@ export class PixelCanvasRenderer {
       this.lastBgHaloInner = palette.haloInner;
       this.lastBgHaloOuter = palette.haloOuter;
       this.lastBgOverdrive = overdrive;
-      this.lastBgCtx = ctx;
+      this.cachedHaloGrad = null;
     }
 
-    ctx.fillStyle = this.cachedBgGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Clamped nebula bounding rectangles avoid full-screen overdraw
-    const mX0: number = Math.max(0, Math.floor(cx - mainR));
-    const mY0: number = Math.max(0, Math.floor(cy - mainR));
-    const mX1: number = Math.min(w, Math.ceil(cx + mainR));
-    const mY1: number = Math.min(h, Math.ceil(cy + mainR));
-    if (mX1 > mX0 && mY1 > mY0) {
-      ctx.fillStyle = this.cachedNebMainGrad;
-      ctx.fillRect(mX0, mY0, mX1 - mX0, mY1 - mY0);
+    if (ctx !== this.lastHaloCtx || this.cachedHaloGrad === null) {
+      const halo = ctx.createRadialGradient(0, 0, drawR * 0.90, 0, 0, haloR);
+      halo.addColorStop(0.0, overdrive ? 'rgba(247, 215, 116, 0.28)' : palette.haloInner);
+      halo.addColorStop(0.55, overdrive ? 'rgba(255, 160, 62, 0.08)' : palette.bgAccent);
+      halo.addColorStop(1.0, palette.haloOuter);
+      this.cachedHaloGrad = halo;
+      this.lastHaloCtx = ctx;
     }
 
-    const aX0: number = Math.max(0, Math.floor(accX - accR));
-    const aY0: number = Math.max(0, Math.floor(accY - accR));
-    const aX1: number = Math.min(w, Math.ceil(accX + accR));
-    const aY1: number = Math.min(h, Math.ceil(accY + accR));
-    if (aX1 > aX0 && aY1 > aY0) {
-      ctx.fillStyle = this.cachedNebAccentGrad;
-      ctx.fillRect(aX0, aY0, aX1 - aX0, aY1 - aY0);
-    }
+    // 1 blit replaces background gradient, 2 nebula gradients, dim stars, and compass ring
+    ctx.drawImage(this.bgCanvas!.getSource(), 0, 0, bw, bh);
 
-    // Batched dim stars: 5 color buckets at a single globalAlpha (no per-star sin/fillStyle)
+    // Twinkling foreground bright stars capped by active quality tier
     const prevAlpha: number = ctx.globalAlpha;
-    ctx.globalAlpha = 0.34;
-    for (let c = 0; c < this.dimStarsByColor.length; c++) {
-      const bucket: StarPoint[] = this.dimStarsByColor[c];
-      if (bucket.length === 0) continue;
-      ctx.fillStyle = STAR_COLORS[c];
-      for (let i = 0; i < bucket.length; i++) {
-        const s: StarPoint = bucket[i];
-        ctx.fillRect(Math.round(s.xNorm * w), Math.round(s.yNorm * h), 1, 1);
-      }
-    }
-
-    // Twinkling foreground bright stars with rare 4-point cross sparkles
-    for (let i = 0; i < this.brightStars.length; i++) {
+    const starLimit: number = Math.min(this.brightStars.length, profile.maxBrightStars);
+    for (let i = 0; i < starLimit; i++) {
       const s: StarPoint = this.brightStars[i];
-      const sx: number = Math.round(s.xNorm * w);
-      const sy: number = Math.round(s.yNorm * h);
+      const sx: number = Math.round(s.xNorm * bw);
+      const sy: number = Math.round(s.yNorm * bh);
       const twinkle: number = 0.42 + 0.52 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
       ctx.globalAlpha = twinkle;
       ctx.fillStyle = s.color;
@@ -715,25 +693,7 @@ export class PixelCanvasRenderer {
     }
     ctx.globalAlpha = prevAlpha;
 
-    // Ultra-subtle tactical orbital compass framing ring behind the planet
-    const ringR: number = drawR * 1.38;
-    ctx.strokeStyle = overdrive ? 'rgba(247, 215, 116, 0.14)' : 'rgba(148, 178, 255, 0.065)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // 4 tiny cardinal tick marks on the compass ring
-    ctx.strokeStyle = overdrive ? 'rgba(247, 215, 116, 0.26)' : 'rgba(148, 178, 255, 0.14)';
-    for (let k = 0; k < 4; k++) {
-      const ang: number = k * Math.PI * 0.5;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * (ringR - 4), cy + Math.sin(ang) * (ringR - 4));
-      ctx.lineTo(cx + Math.cos(ang) * (ringR + 5), cy + Math.sin(ang) * (ringR + 5));
-      ctx.stroke();
-    }
-
-    // Cleaner, tighter atmospheric corona following the recoiling planet center via translate
+    // Atmospheric corona translated to recoiling planet center
     ctx.translate(haloCx, haloCy);
     ctx.fillStyle = this.cachedHaloGrad;
     ctx.beginPath();
@@ -750,7 +710,8 @@ export class PixelCanvasRenderer {
     drawR: number,
     scorch: RgbColor,
     pxStep: number,
-    frontPass: boolean
+    frontPass: boolean,
+    dysonSegments: number
   ): void {
     const unitScale: number = Math.max(1.8, drawR / 46);
     const m: Float32Array = engine.planet.rotMat;
@@ -764,7 +725,7 @@ export class PixelCanvasRenderer {
       const tilt: number = -0.18;
       const cosT: number = Math.cos(tilt);
       const sinT: number = Math.sin(tilt);
-      const segs: number = 36;
+      const segs: number = Math.max(8, dysonSegments);
       const segModel = buildDysonSegmentModel(tier, false);
       const nodeModel = buildDysonSegmentModel(tier, true);
 
@@ -919,32 +880,6 @@ export class PixelCanvasRenderer {
     }
   }
 
-  private drawHoverReticle(ctx: ICanvas2D, engine: GameEngine, pxStep: number): void {
-    const x: number = engine.hoverScreenX;
-    const y: number = engine.hoverScreenY;
-    const dist: number = Math.sqrt(
-      (x - engine.viewport.planetCx) * (x - engine.viewport.planetCx) +
-      (y - engine.viewport.planetCy) * (y - engine.viewport.planetCy)
-    );
-    if (dist > engine.viewport.planetDrawRadius * 1.15) {
-      return;
-    }
-
-    const wId = engine.save.equippedWeapon;
-    const weapon = getWeaponConfig(wId);
-    const col: string = engine.overdriveActiveSec > 0 ? '#FFE56E' : weapon.accentColor;
-    const r: number = wId === 'singularity' ? 28 : (wId === 'meteor' ? 22 : (wId === 'cluster' ? 16 : (wId === 'drill' ? 12 : 11)));
-
-    drawPixelRing(ctx, x, y, r, pxStep, pxStep, col, 0.72);
-    if (engine.ammo.gcdRemaining > 0 && engine.ammo.gcdDuration > 0) {
-      const frac: number = 1 - engine.ammo.gcdRemaining / engine.ammo.gcdDuration;
-      drawPixelArc(ctx, x, y, r + pxStep * 2, -Math.PI * 0.5, -Math.PI * 0.5 + frac * Math.PI * 2, pxStep, pxStep, '#FFFFFF');
-    }
-
-    ctx.fillStyle = col;
-    ctx.fillRect(Math.round(x / pxStep) * pxStep - pxStep * 0.5, Math.round(y / pxStep) * pxStep - pxStep * 0.5, pxStep, pxStep);
-  }
-
   private drawLauncherTurret(
     ctx: ICanvas2D,
     engine: GameEngine,
@@ -1012,14 +947,15 @@ export class PixelCanvasRenderer {
       const p: ActiveProjectile = projectiles[i];
       const accent: string = p.isOverdrive ? '#FFE56E' : p.weapon.accentColor;
 
-      // 1. Stepped pixel lock-on target bracket on the rotating 3D planet surface
-      const ringHalf: number = p.phase !== 'flying'
-        ? (p.phase === 'imploding' ? Math.max(8, 28 * (1 - p.progress * 0.72)) : 12 + Math.sin(t * 24) * 2)
-        : (p.originKind === 'space' ? Math.max(9, 26 * (1 - p.progress * 0.65)) : Math.max(7, 20 * (1 - p.progress * 0.58)));
-      drawPixelBracket(ctx, p.targetScreenX, p.targetScreenY, ringHalf, pxStep * 2.5, pxStep, accent);
-
-      if (p.originKind === 'space') {
-        drawPixelRing(ctx, p.targetScreenX, p.targetScreenY, ringHalf + pxStep, pxStep, pxStep, '#FF5D73', 0.45 + p.progress * 0.45);
+      // 1. Minimal aiming cue: compact corner ticks for deep-space meteor only; subtle 2px dot for standard shots
+      if (p.originKind === 'space' && p.phase === 'flying') {
+        const tickHalf: number = Math.max(6, 16 * (1 - p.progress * 0.55));
+        drawPixelBracket(ctx, p.targetScreenX, p.targetScreenY, tickHalf, pxStep * 2, pxStep, '#FF5D73');
+      } else if (p.phase === 'flying') {
+        const tx: number = Math.round(p.targetScreenX / pxStep) * pxStep;
+        const ty: number = Math.round(p.targetScreenY / pxStep) * pxStep;
+        ctx.fillStyle = accent;
+        ctx.fillRect(tx - 1, ty - 1, 2, 2);
       }
 
       // 2. Stepped voxel-cube wake trail (no smooth vector ribbons!)

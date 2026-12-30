@@ -152,8 +152,10 @@ describe('Render hot-path performance & caching regressions', () => {
       renderer.renderFrame(mainCtx, engine, 1 / 60);
     }
 
-    expect(mainStats.linearGrads).toBe(1);
-    expect(mainStats.radialGrads).toBe(3);
+    expect(mainStats.linearGrads).toBe(0);
+    expect(mainStats.radialGrads).toBe(1);
+    expect(offStats.linearGrads).toBe(1);
+    expect(offStats.radialGrads).toBe(2);
     expect(mainStats.fontSets).toBeGreaterThanOrEqual(0);
     expect(mainStats.fontSets).toBeLessThan(120);
   });
@@ -184,7 +186,7 @@ describe('Render hot-path performance & caching regressions', () => {
       }
       expect(opaque).toBeGreaterThan(2000);
     }
-    // Every 60Hz (16.67ms) active drag frame must update instead of dropping to 30Hz
+    // Every 60Hz (16.67ms) active drag frame must update smoothly
     expect(offStats.putImageDataCalls).toBe(3);
 
     // Idle frame should reuse cached image
@@ -192,8 +194,88 @@ describe('Render hot-path performance & caching regressions', () => {
     cache.renderLitRotatedPlanet(mainCtx, engine.planet, 200, 200, 120, 0.04, 0, 0);
     expect(offStats.putImageDataCalls).toBe(putsBefore);
 
+    // Hit flash must NOT force an expensive full re-raycast
+    cache.renderLitRotatedPlanet(mainCtx, engine.planet, 200, 200, 120, 0.04, 0.9, 0.5);
+    expect(offStats.putImageDataCalls).toBe(putsBefore);
+
     // Clock rewind (pulseTime < lastRaycastTime) must immediately refresh
     cache.renderLitRotatedPlanet(mainCtx, engine.planet, 200, 200, 120, 0.0, 0, 0);
     expect(offStats.putImageDataCalls).toBe(putsBefore + 1);
+  });
+
+  it('batches drawPixelRing and drawPixelBeam into single stroke calls', async () => {
+    const { drawPixelBeam, drawPixelRing } = await import('@render/VoxelRenderer3D');
+    let strokes = 0;
+    const stats = newStats();
+    const ctx = makeMockCanvas(stats);
+    ctx.stroke = () => { strokes += 1; };
+
+    drawPixelRing(ctx, 100, 100, 40, 3, 2, '#6EF2D6', 1);
+    expect(strokes).toBe(1);
+    expect(stats.fillRects).toBe(0);
+
+    drawPixelBeam(ctx, 10, 10, 200, 180, 6, 2, '#6EF2D6', '#FFFFFF', 1);
+    expect(strokes).toBe(3);
+    expect(stats.fillRects).toBe(0);
+  });
+
+  it('steps quality down on slow frames and back up with hysteresis on fast frames', async () => {
+    const { AdaptiveQualityGovernor } = await import('@render/RenderQuality');
+    const gov = new AdaptiveQualityGovernor('high');
+    expect(gov.getTier()).toBe('high');
+
+    for (let i = 0; i < 60; i++) {
+      gov.recordFrameDt(0.032);
+    }
+    expect(gov.getTier()).toBe('balanced');
+
+    for (let i = 0; i < 60; i++) {
+      gov.recordFrameDt(0.035);
+    }
+    expect(gov.getTier()).toBe('performance');
+
+    for (let i = 0; i < 200; i++) {
+      gov.recordFrameDt(0.008);
+    }
+    expect(gov.getTier()).toBe('balanced');
+  });
+
+  it('produces identical planet state via incremental Z-slice generation and never leaves click reticle active', async () => {
+    const { getPlanetConfig } = await import('@core/config/PlanetsConfig');
+    const { PlanetPixelBody } = await import('@core/model/PlanetPixelBody');
+    const cfg = getPlanetConfig(0);
+    const syncBody = new PlanetPixelBody(cfg, 0, false);
+    const incBody = new PlanetPixelBody(cfg, 0, true);
+    expect(incBody.isGenerationComplete()).toBe(false);
+    while (!incBody.isGenerationComplete()) {
+      incBody.stepGeneration(7);
+    }
+    expect(incBody.initialTotalVoxels).toBe(syncBody.initialTotalVoxels);
+    expect(incBody.initialCoreVoxels).toBe(syncBody.initialCoreVoxels);
+    expect(incBody.remainingHp).toBeCloseTo(syncBody.remainingHp, 3);
+    expect(incBody.remainingPixelGold).toBeCloseTo(syncBody.remainingPixelGold, 3);
+
+    const engine = new GameEngine(undefined, 777, true);
+    while (engine.stepInitialPlanetLoad(10) < 1) {
+      // finish deferred boot load
+    }
+    engine.onPointerDown(1, engine.viewport.planetCx, engine.viewport.planetCy);
+    expect(engine.hoverActive).toBe(false);
+    engine.onPointerUp(1, engine.viewport.planetCx, engine.viewport.planetCy);
+    expect(engine.hoverActive).toBe(false);
+  });
+
+  it('pre-warms the next planet incrementally during supernova instability and explosion', () => {
+    const engine = new GameEngine(undefined, 999);
+    const starter = engine as unknown as { startSupernova: (trigger: 'core_80' | 'total_75') => void };
+    starter.startSupernova('core_80');
+    expect(engine.supernovaPhase).toBe('instability');
+    // Step ~110 ticks (~1.83s > 0.55s + 1.1s) so pre-warm completes and switches cleanly
+    for (let i = 0; i < 110; i++) {
+      engine.fixedUpdate(1 / 60);
+    }
+    expect(engine.save.planetIndex).toBe(1);
+    expect(engine.planetCache.has(1)).toBe(true);
+    expect(engine.planet.isGenerationComplete()).toBe(true);
   });
 });
