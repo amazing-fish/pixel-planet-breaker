@@ -46,6 +46,7 @@ PixelPlanetBreaker/
 npm install
 node scripts/generate_icons.mjs  # 重新生成 1024×1024 与 216×216 应用图标
 npm run sim:economy              # 输出 4 画像商业节奏仿真表
+npm run sim:perf                 # 输出重负载渲染与光追性能基准
 npm run typecheck                # tsc 严格检查
 npm test                         # Vitest 全量测试
 npm run build                    # Web 多文件构建

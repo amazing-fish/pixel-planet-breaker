@@ -36,23 +36,44 @@ const BASALT_DARK: RgbColor = c(68, 36, 48);
 const BASALT_MID: RgbColor = c(114, 58, 62);
 const WHITE_HOT: RgbColor = c(255, 248, 220);
 
+const HEX_RGB_CACHE: Map<string, RgbColor> = new Map<string, RgbColor>();
+const TURRET_BASE_CACHE: Map<number, VoxelBox[]> = new Map<number, VoxelBox[]>();
+const TURRET_BARREL_CACHE: Map<string, VoxelBox[]> = new Map<string, VoxelBox[]>();
+
+function packColorKey(rgb: RgbColor): number {
+  return ((rgb.r & 0xff) << 16) | ((rgb.g & 0xff) << 8) | (rgb.b & 0xff);
+}
+
 export function hexToRgb(hex: string): RgbColor {
+  const cached: RgbColor | undefined = HEX_RGB_CACHE.get(hex);
+  if (cached !== undefined) {
+    return cached;
+  }
   const clean: string = hex.replace('#', '');
+  let result: RgbColor = CYAN_GLOW;
   if (clean.length === 6) {
     const r: number = parseInt(clean.substring(0, 2), 16);
     const g: number = parseInt(clean.substring(2, 4), 16);
     const b: number = parseInt(clean.substring(4, 6), 16);
     if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-      return { r, g, b };
+      result = { r, g, b };
     }
   }
-  return CYAN_GLOW;
+  if (HEX_RGB_CACHE.size < 64) {
+    HEX_RGB_CACHE.set(hex, result);
+  }
+  return result;
 }
 
 // ===== 1. 3D Orbital Railgun Turret (Base + Gimbal Barrel) =====
 
 export function buildTurretBaseModel(accent: RgbColor): VoxelBox[] {
-  return [
+  const key: number = packColorKey(accent);
+  const cached: VoxelBox[] | undefined = TURRET_BASE_CACHE.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const model: VoxelBox[] = [
     box(0, 2.0, 0, 14.0, 2.2, 8.0, STEEL_DARK),
     box(0, 0.2, 0, 10.5, 2.4, 6.4, STEEL_MID),
     box(-6.0, 1.4, 0, 2.6, 2.8, 4.8, STEEL_LIGHT),
@@ -62,11 +83,20 @@ export function buildTurretBaseModel(accent: RgbColor): VoxelBox[] {
     box(-2.8, 0.1, 2.8, 1.0, 1.0, 1.2, WHITE_HOT, true),
     box(2.8, 0.1, 2.8, 1.0, 1.0, 1.2, WHITE_HOT, true)
   ];
+  if (TURRET_BASE_CACHE.size < 32) {
+    TURRET_BASE_CACHE.set(key, model);
+  }
+  return model;
 }
 
 // Barrel points along local +Z so mat3LookAt aligns it directly at 3D target!
 export function buildTurretBarrelModel(accent: RgbColor, weaponAccent: RgbColor): VoxelBox[] {
-  return [
+  const key: string = `${packColorKey(accent)}_${packColorKey(weaponAccent)}`;
+  const cached: VoxelBox[] | undefined = TURRET_BARREL_CACHE.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const model: VoxelBox[] = [
     // Heavy breech block
     box(0, 0, -1.4, 4.2, 3.2, 3.8, STEEL_DARK),
     box(0, 0.6, -2.0, 2.8, 1.6, 2.4, STEEL_LIGHT),
@@ -84,6 +114,10 @@ export function buildTurretBarrelModel(accent: RgbColor, weaponAccent: RgbColor)
     box(-2.4, 0, 1.2, 0.8, 1.4, 2.6, accent, true),
     box(2.4, 0, 1.2, 0.8, 1.4, 2.6, accent, true)
   ];
+  if (TURRET_BARREL_CACHE.size < 64) {
+    TURRET_BARREL_CACHE.set(key, model);
+  }
+  return model;
 }
 
 // ===== 2. Surface Mining Hive Dome & 2-Frame Hexapod Spider =====

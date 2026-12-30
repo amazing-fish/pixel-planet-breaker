@@ -53,12 +53,26 @@ export interface IOffscreenCanvas {
 
 export type OffscreenCanvasFactory = (width: number, height: number) => IOffscreenCanvas;
 
+const RGB_CSS_CACHE_LIMIT: number = 1024;
+const RGB_CSS_CACHE: Map<number, string> = new Map<number, string>();
+
 export function rgbToCss(rgb: number, alpha: number = 1): string {
-  const r: number = (rgb >>> 16) & 0xff;
-  const g: number = (rgb >>> 8) & 0xff;
-  const b: number = rgb & 0xff;
-  if (alpha >= 0.999) {
-    return `rgb(${r},${g},${b})`;
+  const cleanRgb: number = rgb & 0xffffff;
+  const aByte: number = alpha >= 0.999 ? 255 : Math.max(0, Math.min(255, Math.round(alpha * 255)));
+  const key: number = aByte === 255 ? cleanRgb : (cleanRgb * 256 + aByte);
+  const cached: string | undefined = RGB_CSS_CACHE.get(key);
+  if (cached !== undefined) {
+    return cached;
   }
-  return `rgba(${r},${g},${b},${alpha.toFixed(3)})`;
+  if (RGB_CSS_CACHE.size >= RGB_CSS_CACHE_LIMIT) {
+    RGB_CSS_CACHE.clear();
+  }
+  const r: number = (cleanRgb >>> 16) & 0xff;
+  const g: number = (cleanRgb >>> 8) & 0xff;
+  const b: number = cleanRgb & 0xff;
+  const css: string = aByte === 255
+    ? `rgb(${r},${g},${b})`
+    : `rgba(${r},${g},${b},${(aByte / 255).toFixed(3)})`;
+  RGB_CSS_CACHE.set(key, css);
+  return css;
 }

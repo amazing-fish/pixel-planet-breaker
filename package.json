@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "sim:economy": "tsx scripts/economy_benchmark.ts",
+    "sim:perf": "npx tsx scripts/render_benchmark.ts",
     "dev": "vite",
     "build": "vite build",
     "build:singlefile": "vite build --config vite.singlefile.config.ts",
