@@ -242,29 +242,28 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     unsub();
   });
 
-  it('maintains strong 3D spherical terminator contrast, higher resolution tiers, crater depth relief, and smooth rotation', () => {
-    expect(getQualityProfile('high').planetRenderSize).toBe(96);
-    expect(getQualityProfile('balanced').planetRenderSize).toBe(84);
-    expect(getQualityProfile('performance').planetRenderSize).toBe(68);
+  it('maintains strong 3D spherical terminator contrast, Nyquist-safe resolution tiers, crater depth relief, and smooth rotation', () => {
+    expect(getQualityProfile('high').planetRenderSize).toBe(128);
+    expect(getQualityProfile('balanced').planetRenderSize).toBe(112);
+    expect(getQualityProfile('performance').planetRenderSize).toBe(92);
 
     const mock = createMockCanvasFactory();
     const cache = new PlanetLightingCache(mock.factory);
     const engine = new GameEngine(undefined, 777);
 
-    // Render intact sphere at default 84x84
+    // Render intact sphere at default 112x112
     cache.renderLitRotatedPlanet(mock.mainCtx, engine.planet, 200, 200, 120, 0.0, 0, 0);
     const intact = mock.getLastImage()!;
-    expect(intact.width).toBe(84);
-    expect(intact.height).toBe(84);
-    // Copy intact buffer since cache reuses ImageData
+    expect(intact.width).toBe(112);
+    expect(intact.height).toBe(112);
     const intactSnapshot: IImageData = {
       width: intact.width,
       height: intact.height,
       data: new Uint8ClampedArray(intact.data)
     };
 
-    const sunlitLuma = meanRegionLuma(intactSnapshot, 18, 18, 36, 36);
-    const shadowLuma = meanRegionLuma(intactSnapshot, 48, 48, 66, 66);
+    const sunlitLuma = meanRegionLuma(intactSnapshot, 24, 24, 48, 48);
+    const shadowLuma = meanRegionLuma(intactSnapshot, 64, 64, 88, 88);
     expect(sunlitLuma).toBeGreaterThan(0);
     expect(shadowLuma).toBeGreaterThan(0);
     expect(sunlitLuma / shadowLuma).toBeGreaterThanOrEqual(1.55);
@@ -275,17 +274,22 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     expect(engine.planet.checkCoreShatterTrigger()).toBeNull();
     cache.renderLitRotatedPlanet(mock.mainCtx, engine.planet, 200, 200, 120, 0.05, 0, 0);
     const carved = mock.getLastImage()!;
+    const carvedSnapshot: IImageData = {
+      width: carved.width,
+      height: carved.height,
+      data: new Uint8ClampedArray(carved.data)
+    };
 
     // Measure luminance inside front-center crater region vs intact sunlit crust
-    const craterRegion = { x0: 34, y0: 34, x1: 50, y1: 50 };
+    const craterRegion = { x0: 45, y0: 45, x1: 67, y1: 67 };
     let diffPixels = 0;
     let minCraterLuma = 999;
     let maxCraterLuma = 0;
     for (let y = craterRegion.y0; y <= craterRegion.y1; y++) {
       for (let x = craterRegion.x0; x <= craterRegion.x1; x++) {
-        const off = (y * carved.width + x) * 4;
-        if (carved.data[off + 3] === 255) {
-          const lCarved = lumaAt(carved.data, carved.width, x, y);
+        const off = (y * carvedSnapshot.width + x) * 4;
+        if (carvedSnapshot.data[off + 3] === 255) {
+          const lCarved = lumaAt(carvedSnapshot.data, carvedSnapshot.width, x, y);
           const lIntact = lumaAt(intactSnapshot.data, intactSnapshot.width, x, y);
           if (Math.abs(lCarved - lIntact) > 4) diffPixels += 1;
           if (lCarved < minCraterLuma) minCraterLuma = lCarved;
@@ -296,14 +300,102 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     expect(diffPixels).toBeGreaterThan(20);
     expect(maxCraterLuma - minCraterLuma).toBeGreaterThan(35);
 
-    // Verify smooth rotation step stability (no severe global luminance popping)
-    const beforeMean = meanRegionLuma(carved, 0, 0, 83, 83);
+    // Verify rotation actually re-rasterizes changed pixels while keeping global luminance stable
+    const beforeMean = meanRegionLuma(carvedSnapshot, 0, 0, 111, 111);
     engine.planet.applyTrackballDrag(4, 2, 120);
     cache.renderLitRotatedPlanet(mock.mainCtx, engine.planet, 200, 200, 120, 0.10, 0, 0);
     const rotated = mock.getLastImage()!;
-    const afterMean = meanRegionLuma(rotated, 0, 0, 83, 83);
+    let changedPixels = 0;
+    for (let i = 0; i < rotated.data.length; i += 4) {
+      if (
+        Math.abs(rotated.data[i] - carvedSnapshot.data[i]) > 2 ||
+        Math.abs(rotated.data[i + 1] - carvedSnapshot.data[i + 1]) > 2 ||
+        Math.abs(rotated.data[i + 2] - carvedSnapshot.data[i + 2]) > 2
+      ) {
+        changedPixels += 1;
+      }
+    }
+    expect(changedPixels).toBeGreaterThan(20);
+    const afterMean = meanRegionLuma(rotated, 0, 0, 111, 111);
     expect(beforeMean).toBeGreaterThan(0);
     expect(afterMean).toBeGreaterThan(0);
     expect(Math.abs(afterMean - beforeMean) / beforeMean).toBeLessThan(0.12);
+  });
+
+  it('prevents 1-3px voxel jumping across smooth rotation and clears all 4 RGBA channels on vacuum pixels', () => {
+    const mock = createMockCanvasFactory();
+    const cache = new PlanetLightingCache(mock.factory);
+    const engine = new GameEngine(undefined, 777);
+
+    // Paint a uniform dark-rock front shell around a single bright core-gold marker voxel (MAT_CORE_A = 9)
+    const body = engine.planet;
+    const hit = body.raycastInwardLocal(0, 0, 1)!;
+    const mx = Math.round(hit.x);
+    const my = Math.round(hit.y);
+    const mz = Math.round(hit.z);
+    for (let dz = -5; dz <= 5; dz++) {
+      for (let dy = -5; dy <= 5; dy++) {
+        for (let dx = -5; dx <= 5; dx++) {
+          const idx = ((mz + dz) << 12) | ((my + dy) << 6) | (mx + dx);
+          if (body.materialGrid[idx] !== 0) {
+            body.materialGrid[idx] = 4; // MAT_ROCK_B uniform dark background
+          }
+        }
+      }
+    }
+    const markerIdx = (mz << 12) | (my << 6) | mx;
+    body.materialGrid[markerIdx] = 9; // MAT_CORE_A high-contrast bright gold voxel
+    body.dirtyVersion += 1;
+
+    // Sample baseline background RGB of surrounding MAT_ROCK_B pixels at 0 deg
+    cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, 0.0, 0, 0);
+    expect(mock.mainCtx.imageSmoothingEnabled).toBe(true);
+    const firstImg = mock.getLastImage()!;
+
+    // Verify all transparent vacuum pixels have R=G=B=A=0 (no stale RGB bilinear halos)
+    let vacuumChecked = 0;
+    for (let i = 0; i < firstImg.data.length; i += 4) {
+      if (firstImg.data[i + 3] === 0) {
+        vacuumChecked += 1;
+        expect(firstImg.data[i]).toBe(0);
+        expect(firstImg.data[i + 1]).toBe(0);
+        expect(firstImg.data[i + 2]).toBe(0);
+      }
+    }
+    expect(vacuumChecked).toBeGreaterThan(500);
+
+    // Rotate 0..45 deg in 12 steps and measure effective width sqrt(sum(markerWeight))
+    const effWidths: number[] = [];
+    for (let step = 0; step < 12; step++) {
+      if (step > 0) {
+        body.applyTrackballDrag(8.2, 0, 120);
+      }
+      cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, step * 0.02, 0, 0);
+      const img = mock.getLastImage()!;
+      // Compare bright gold excess (r - b) relative to dark rock baseline in central band
+      let markerEnergy = 0;
+      for (let y = 40; y <= 72; y++) {
+        for (let x = 40; x <= 100; x++) {
+          const off = (y * img.width + x) * 4;
+          if (img.data[off + 3] === 255) {
+            const warmExcess = Math.max(0, img.data[off] - img.data[off + 2] - 40);
+            markerEnergy += warmExcess / 180;
+          }
+        }
+      }
+      expect(markerEnergy).toBeGreaterThan(0.2);
+      effWidths.push(Math.sqrt(markerEnergy));
+    }
+
+    let maxStepRatio = 1;
+    for (let i = 1; i < effWidths.length; i++) {
+      const a = effWidths[i - 1];
+      const b = effWidths[i];
+      const ratio = Math.max(a / b, b / a);
+      if (ratio > maxStepRatio) {
+        maxStepRatio = ratio;
+      }
+    }
+    expect(maxStepRatio).toBeLessThanOrEqual(1.45);
   });
 });

@@ -14,8 +14,8 @@ import {
 } from '../core/model/PlanetPixelBody';
 import { ICanvas2D, IImageData, IOffscreenCanvas, OffscreenCanvasFactory } from './RenderTypes';
 
-const DEFAULT_RENDER_SIZE: number = 84;
-const BOUND_R: number = PLANET_VOXEL_RADIUS + 0.9;
+const DEFAULT_RENDER_SIZE: number = 112;
+const BOUND_R: number = PLANET_VOXEL_RADIUS + 0.55;
 const SIN_LUT_SIZE: number = 64;
 const SIN_LUT_MASK: number = SIN_LUT_SIZE - 1;
 const SIN_LUT: Float32Array = new Float32Array(SIN_LUT_SIZE);
@@ -24,9 +24,9 @@ for (let i = 0; i < SIN_LUT_SIZE; i++) {
 }
 
 /**
- * Adaptive-resolution 3D Voxel DDA Raycaster rendering a rotatable 64x64x64 planet
- * with smooth analytical outer-sphere normals (eliminating blocky shadow flicker while rotating),
- * depth-continuous crater lighting, offscreen LUT caching, and lightweight overlay hit-flash.
+ * Nyquist-safe adaptive 3D Voxel DDA Raycaster rendering a rotatable 64x64x64 planet
+ * with sub-voxel face-coverage anti-aliasing, continuous world-space radial normals & depth,
+ * four-channel vacuum clearing, and smooth GPU blitting (eliminating 1-3px rotation jumping).
  */
 export class PlanetLightingCache {
   private readonly createCanvas: OffscreenCanvasFactory;
@@ -47,7 +47,7 @@ export class PlanetLightingCache {
 
   constructor(createCanvas: OffscreenCanvasFactory, initialRenderSize: number = DEFAULT_RENDER_SIZE) {
     this.createCanvas = createCanvas;
-    this.renderSize = Math.max(48, Math.min(120, Math.round(initialRenderSize)));
+    this.renderSize = Math.max(48, Math.min(160, Math.round(initialRenderSize)));
     this.frameCanvas = this.createCanvas(this.renderSize, this.renderSize);
     this.frameCtx = this.frameCanvas.getContext2D();
     this.frameCtx.imageSmoothingEnabled = false;
@@ -58,7 +58,7 @@ export class PlanetLightingCache {
   }
 
   setRenderSize(size: number): void {
-    const clamped: number = Math.max(48, Math.min(120, Math.round(size)));
+    const clamped: number = Math.max(48, Math.min(160, Math.round(size)));
     if (clamped === this.renderSize) {
       return;
     }
@@ -176,10 +176,24 @@ export class PlanetLightingCache {
       const invScaleX: number = BOUND_R / halfW;
       const invScaleY: number = BOUND_R / halfH;
 
-      // Precompute matrix rows for smooth radial normal transform (local -> world is R = m)
+      // Precompute rotation matrix elements & face-normal light/view-Z projections (local -> world is R = m)
       const m0: number = m[0], m1: number = m[1], m2: number = m[2];
       const m3: number = m[3], m4: number = m[4], m5: number = m[5];
       const m6: number = m[6], m7: number = m[7], m8: number = m[8];
+
+      const ndlFaceX: number = -stepX * (m0 * lx + m3 * ly + m6 * lz);
+      const ndlFaceY: number = -stepY * (m1 * lx + m4 * ly + m7 * lz);
+      const ndlFaceZ: number = -stepZ * (m2 * lx + m5 * ly + m8 * lz);
+      const fnzFaceX: number = -stepX * m6;
+      const fnzFaceY: number = -stepY * m7;
+      const fnzFaceZ: number = -stepZ * m8;
+
+      // Sub-voxel face-coverage AA half-width in local voxel units (scaled to pixel footprint)
+      const aaHalf: number = Math.min(0.46, invScaleX * 0.55);
+      const invTwoAa: number = 0.5 / aaHalf;
+      const oneMinusAa: number = 1 - aaHalf;
+      const stepYStride: number = stepY << 6;
+      const stepZStride: number = stepZ << 12;
 
       for (let py = 0; py < hCount; py++) {
         const sy: number = (py - halfH + 0.5) * invScaleY;
@@ -188,24 +202,54 @@ export class PlanetLightingCache {
 
         if (sy2 > rMax2) {
           for (let px = 0; px < wCount; px++) {
-            pixels[rowBase + px * 4 + 3] = 0;
+            const zOff: number = rowBase + px * 4;
+            pixels[zOff] = 0;
+            pixels[zOff + 1] = 0;
+            pixels[zOff + 2] = 0;
+            pixels[zOff + 3] = 0;
           }
           continue;
         }
 
-        for (let px = 0; px < wCount; px++) {
+        const rowOx: number = m3 * sy + VOXEL_HALF;
+        const rowOy: number = m4 * sy + VOXEL_HALF;
+        const rowOz: number = m5 * sy + VOXEL_HALF;
+        const maxSx: number = Math.sqrt(rMax2 - sy2);
+        const halfSpanPx: number = maxSx / invScaleX;
+        const pxStart: number = Math.max(0, Math.floor(halfW - halfSpanPx));
+        const pxEnd: number = Math.min(wCount - 1, Math.ceil(halfW + halfSpanPx));
+
+        for (let px = 0; px < pxStart; px++) {
+          const zOff: number = rowBase + px * 4;
+          pixels[zOff] = 0;
+          pixels[zOff + 1] = 0;
+          pixels[zOff + 2] = 0;
+          pixels[zOff + 3] = 0;
+        }
+        for (let px = pxEnd + 1; px < wCount; px++) {
+          const zOff: number = rowBase + px * 4;
+          pixels[zOff] = 0;
+          pixels[zOff + 1] = 0;
+          pixels[zOff + 2] = 0;
+          pixels[zOff + 3] = 0;
+        }
+
+        for (let px = pxStart; px <= pxEnd; px++) {
           const off: number = rowBase + px * 4;
           const sx: number = (px - halfW + 0.5) * invScaleX;
           const xy2: number = sx * sx + sy2;
           if (xy2 > rMax2) {
+            pixels[off] = 0;
+            pixels[off + 1] = 0;
+            pixels[off + 2] = 0;
             pixels[off + 3] = 0;
             continue;
           }
 
           const szStart: number = Math.sqrt(rMax2 - xy2);
-          const ox: number = m0 * sx + m3 * sy + m6 * szStart + VOXEL_HALF;
-          const oy: number = m1 * sx + m4 * sy + m7 * szStart + VOXEL_HALF;
-          const oz: number = m2 * sx + m5 * sy + m8 * szStart + VOXEL_HALF;
+          const ox: number = m0 * sx + rowOx + m6 * szStart;
+          const oy: number = m1 * sx + rowOy + m7 * szStart;
+          const oz: number = m2 * sx + rowOz + m8 * szStart;
 
           let vx: number = ox >= 0 ? (ox | 0) : Math.floor(ox);
           let vy: number = oy >= 0 ? (oy | 0) : Math.floor(oy);
@@ -214,13 +258,12 @@ export class PlanetLightingCache {
           let tMaxY: number = rdy >= 0 ? (vy + 1 - oy) * tDeltaY : (oy - vy) * tDeltaY;
           let tMaxZ: number = rdz >= 0 ? (vz + 1 - oz) * tDeltaZ : (oz - vz) * tDeltaZ;
 
-          let nxLocal: number = 0;
-          let nyLocal: number = 0;
-          let nzLocal: number = 1;
+          let tHit: number = 0;
+          let hitAxis: number = -1;
           let hitMat: number = MAT_VACUUM;
           let hitIdx: number = -1;
           let entered: boolean = false;
-          const maxSteps: number = Math.ceil(szStart * 2 * 1.75) + 4;
+          const maxSteps: number = Math.ceil(szStart * 2 * 1.75) + 3;
 
           for (let st = 0; st < maxSteps; st++) {
             if (((vx | vy | vz) & -VOXEL_DIM) === 0) {
@@ -237,28 +280,35 @@ export class PlanetLightingCache {
             }
             if (tMaxX < tMaxY) {
               if (tMaxX < tMaxZ) {
+                tHit = tMaxX;
+                hitAxis = 0;
                 vx += stepX;
                 tMaxX += tDeltaX;
-                nxLocal = -stepX; nyLocal = 0; nzLocal = 0;
               } else {
+                tHit = tMaxZ;
+                hitAxis = 2;
                 vz += stepZ;
                 tMaxZ += tDeltaZ;
-                nxLocal = 0; nyLocal = 0; nzLocal = -stepZ;
               }
             } else {
               if (tMaxY < tMaxZ) {
+                tHit = tMaxY;
+                hitAxis = 1;
                 vy += stepY;
                 tMaxY += tDeltaY;
-                nxLocal = 0; nyLocal = -stepY; nzLocal = 0;
               } else {
+                tHit = tMaxZ;
+                hitAxis = 2;
                 vz += stepZ;
                 tMaxZ += tDeltaZ;
-                nxLocal = 0; nyLocal = 0; nzLocal = -stepZ;
               }
             }
           }
 
           if (hitMat === MAT_VACUUM) {
+            pixels[off] = 0;
+            pixels[off + 1] = 0;
+            pixels[off + 2] = 0;
             pixels[off + 3] = 0;
             continue;
           }
@@ -267,6 +317,99 @@ export class PlanetLightingCache {
           let r: number = lut[lutOff];
           let g: number = lut[lutOff + 1];
           let b: number = lut[lutOff + 2];
+
+          // Sub-voxel face-coverage AA across voxel face borders (including curved-sphere staircase fallback)
+          if (hitAxis >= 0) {
+            let u: number = 0.5;
+            let v: number = 0.5;
+            let uCoord: number = 0;
+            let vCoord: number = 0;
+            let uStride: number = 1;
+            let vStride: number = 64;
+            let inwardValid: boolean = false;
+            let inwardStride: number = 0;
+
+            if (hitAxis === 0) {
+              u = Math.max(0, Math.min(1, oy + rdy * tHit - vy));
+              v = Math.max(0, Math.min(1, oz + rdz * tHit - vz));
+              uCoord = vy;
+              vCoord = vz;
+              uStride = 64;
+              vStride = 4096;
+              inwardValid = (vx + stepX) >= 0 && (vx + stepX) < VOXEL_DIM;
+              inwardStride = stepX;
+            } else if (hitAxis === 1) {
+              u = Math.max(0, Math.min(1, ox + rdx * tHit - vx));
+              v = Math.max(0, Math.min(1, oz + rdz * tHit - vz));
+              uCoord = vx;
+              vCoord = vz;
+              uStride = 1;
+              vStride = 4096;
+              inwardValid = (vy + stepY) >= 0 && (vy + stepY) < VOXEL_DIM;
+              inwardStride = stepYStride;
+            } else {
+              u = Math.max(0, Math.min(1, ox + rdx * tHit - vx));
+              v = Math.max(0, Math.min(1, oy + rdy * tHit - vy));
+              uCoord = vx;
+              vCoord = vy;
+              uStride = 1;
+              vStride = 64;
+              inwardValid = (vz + stepZ) >= 0 && (vz + stepZ) < VOXEL_DIM;
+              inwardStride = stepZStride;
+            }
+
+            if (u < aaHalf && uCoord > 0) {
+              let nMat: number = matGrid[hitIdx - uStride];
+              if (nMat === MAT_VACUUM && inwardValid) {
+                nMat = matGrid[hitIdx - uStride + inwardStride];
+              }
+              if (nMat !== MAT_VACUUM && nMat !== hitMat) {
+                const w: number = (aaHalf - u) * invTwoAa;
+                const nOff: number = nMat * 3;
+                r += (lut[nOff] - r) * w;
+                g += (lut[nOff + 1] - g) * w;
+                b += (lut[nOff + 2] - b) * w;
+              }
+            } else if (u > oneMinusAa && uCoord < VOXEL_DIM - 1) {
+              let nMat: number = matGrid[hitIdx + uStride];
+              if (nMat === MAT_VACUUM && inwardValid) {
+                nMat = matGrid[hitIdx + uStride + inwardStride];
+              }
+              if (nMat !== MAT_VACUUM && nMat !== hitMat) {
+                const w: number = (u - oneMinusAa) * invTwoAa;
+                const nOff: number = nMat * 3;
+                r += (lut[nOff] - r) * w;
+                g += (lut[nOff + 1] - g) * w;
+                b += (lut[nOff + 2] - b) * w;
+              }
+            }
+
+            if (v < aaHalf && vCoord > 0) {
+              let nMat: number = matGrid[hitIdx - vStride];
+              if (nMat === MAT_VACUUM && inwardValid) {
+                nMat = matGrid[hitIdx - vStride + inwardStride];
+              }
+              if (nMat !== MAT_VACUUM && nMat !== hitMat) {
+                const w: number = (aaHalf - v) * invTwoAa;
+                const nOff: number = nMat * 3;
+                r += (lut[nOff] - r) * w;
+                g += (lut[nOff + 1] - g) * w;
+                b += (lut[nOff + 2] - b) * w;
+              }
+            } else if (v > oneMinusAa && vCoord < VOXEL_DIM - 1) {
+              let nMat: number = matGrid[hitIdx + vStride];
+              if (nMat === MAT_VACUUM && inwardValid) {
+                nMat = matGrid[hitIdx + vStride + inwardStride];
+              }
+              if (nMat !== MAT_VACUUM && nMat !== hitMat) {
+                const w: number = (v - oneMinusAa) * invTwoAa;
+                const nOff: number = nMat * 3;
+                r += (lut[nOff] - r) * w;
+                g += (lut[nOff + 1] - g) * w;
+                b += (lut[nOff + 2] - b) * w;
+              }
+            }
+          }
 
           // Fast SIN_LUT ocean/fissure shimmer
           if (hitMat === MAT_OCEAN) {
@@ -280,39 +423,28 @@ export class PlanetLightingCache {
             }
           }
 
-          // Smooth radial normal computed from voxel local position transformed to world space
-          const rx: number = vx - VOXEL_HALF + 0.5;
-          const ry: number = vy - VOXEL_HALF + 0.5;
-          const rz: number = vz - VOXEL_HALF + 0.5;
-          const distC2: number = rx * rx + ry * ry + rz * rz;
-          const distC: number = Math.sqrt(distC2) || 1;
+          // Continuous world-space radial normal & depth at exact ray intersection (eliminates voxel-center stepping!)
+          const szHit: number = szStart - tHit;
+          const distC: number = Math.sqrt(xy2 + szHit * szHit) || 1;
           const invDistC: number = 1 / distC;
-          const rnxL: number = rx * invDistC;
-          const rnyL: number = ry * invDistC;
-          const rnzL: number = rz * invDistC;
-          const snx: number = m0 * rnxL + m1 * rnyL + m2 * rnzL;
-          const sny: number = m3 * rnxL + m4 * rnyL + m5 * rnzL;
-          const snz: number = m6 * rnxL + m7 * rnyL + m8 * rnzL;
+          const snx: number = sx * invDistC;
+          const sny: number = sy * invDistC;
+          const snz: number = szHit * invDistC;
 
-          // Continuous cubic ramp: outer crust retains 0.20 crisp 3D voxel bevel without binary flicker,
-          // carved 3D craters transition smoothly up to 80% crisp voxel-face normals
-          const rawDepth: number = Math.max(0, Math.min(1, (PLANET_VOXEL_RADIUS - 0.8 - distC) / 3.0));
+          // Continuous cubic ramp: outer crust keeps crisp 0.18 bevel without binary popping,
+          // carved 3D craters transition smoothly up to 0.80 voxel-face normals
+          const rawDepth: number = Math.max(0, Math.min(1, (PLANET_VOXEL_RADIUS - 0.6 - distC) / 3.0));
           const craterDepth: number = rawDepth * rawDepth * (3 - 2 * rawDepth);
-          const faceWeight: number = 0.20 + craterDepth * 0.60;
+          const faceWeight: number = 0.18 + craterDepth * 0.62;
           const smoothWeight: number = 1 - faceWeight;
 
-          const fnx: number = m0 * nxLocal + m1 * nyLocal + m2 * nzLocal;
-          const fny: number = m3 * nxLocal + m4 * nyLocal + m5 * nzLocal;
-          const fnz: number = m6 * nxLocal + m7 * nyLocal + m8 * nzLocal;
+          const ndlSmooth: number = snx * lx + sny * ly + snz * lz;
+          const ndlFace: number = hitAxis === 0 ? ndlFaceX : (hitAxis === 1 ? ndlFaceY : (hitAxis === 2 ? ndlFaceZ : ndlSmooth));
+          const fnz: number = hitAxis === 0 ? fnzFaceX : (hitAxis === 1 ? fnzFaceY : (hitAxis === 2 ? fnzFaceZ : snz));
 
-          let wnx: number = fnx * faceWeight + snx * smoothWeight;
-          let wny: number = fny * faceWeight + sny * smoothWeight;
-          let wnz: number = fnz * faceWeight + snz * smoothWeight;
-          const wnLen: number = Math.sqrt(wnx * wnx + wny * wny + wnz * wnz) || 1;
-          wnx /= wnLen; wny /= wnLen; wnz /= wnLen;
-
-          let ndl: number = wnx * lx + wny * ly + wnz * lz;
+          let ndl: number = ndlFace * faceWeight + ndlSmooth * smoothWeight;
           if (ndl < 0) ndl = 0;
+          const wnz: number = fnz * faceWeight + snz * smoothWeight;
 
           // Smooth depth-only AO (zero ray-step popping!) with rich crater occlusion
           const cavityAO: number = craterDepth * Math.min(0.44, (PLANET_VOXEL_RADIUS - distC) * 0.026);
@@ -364,9 +496,9 @@ export class PlanetLightingCache {
             g += innerHeat * 18;
           }
 
-          // Dual-tone Atmospheric Fresnel Limb on outer silhouette edge
+          // Dual-tone Atmospheric Fresnel Limb on outer silhouette edge (tRim clamped to [0, 1])
           if (wnz < 0.50 && craterDepth < 0.25) {
-            const tRim: number = (0.50 - wnz) / 0.50;
+            const tRim: number = Math.min(1, (0.50 - wnz) / 0.50);
             const rimBase: number = tRim * tRim * (1 - craterDepth * 4);
             if (ndl > 0.22) {
               const rimLit: number = rimBase * Math.min(0.64, 0.38 + ndl * 0.36);
@@ -413,7 +545,7 @@ export class PlanetLightingCache {
     const dx: number = Math.round(cx - drawRadius);
     const dy: number = Math.round(cy - drawRadius);
     const ds: number = Math.round(drawSize);
-    mainCtx.imageSmoothingEnabled = false;
+    mainCtx.imageSmoothingEnabled = true;
     mainCtx.drawImage(this.frameCanvas.getSource(), dx, dy, ds, ds);
 
     // Lightweight 1-call hit-flash / instability glow overlay (avoids full re-raycast!)

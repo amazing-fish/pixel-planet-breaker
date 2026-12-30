@@ -11,7 +11,7 @@ export interface RenderQualityProfile {
 
 const HIGH_PROFILE: RenderQualityProfile = {
   tier: 'high',
-  planetRenderSize: 96,
+  planetRenderSize: 128,
   dysonSegments: 18,
   maxBrightStars: 24,
   particleScale: 1.0,
@@ -20,7 +20,7 @@ const HIGH_PROFILE: RenderQualityProfile = {
 
 const BALANCED_PROFILE: RenderQualityProfile = {
   tier: 'balanced',
-  planetRenderSize: 84,
+  planetRenderSize: 112,
   dysonSegments: 14,
   maxBrightStars: 16,
   particleScale: 0.72,
@@ -29,7 +29,7 @@ const BALANCED_PROFILE: RenderQualityProfile = {
 
 const PERFORMANCE_PROFILE: RenderQualityProfile = {
   tier: 'performance',
-  planetRenderSize: 68,
+  planetRenderSize: 92,
   dysonSegments: 10,
   maxBrightStars: 10,
   particleScale: 0.45,
