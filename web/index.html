@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0918'/%3E%3Ccircle cx='16' cy='16' r='11' fill='%233aa884'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%234a5480'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%23ffe56e'/%3E%3C/svg%3E" />
+  <title>像素碎星 · Pixel Planet Breaker v6.0</title>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left / Top Game Stage -->
+    <section class="stage-pane">
+      <!-- Prominent Resource Vault Header -->
+      <header class="resource-vault">
+        <div class="vault-main-row">
+          <div class="gold-vault-card">
+            <span class="vault-icon">◆</span>
+            <div class="vault-numbers">
+              <div class="gold-readout">
+                <span id="hud-gold">0</span>
+                <span class="gold-unit">星币</span>
+              </div>
+              <div class="dps-readout">
+                <span class="income-pill">+<span id="hud-income">0</span>/s</span>
+                <span class="dps-sep">·</span>
+                DPS <span id="hud-dps">0</span>
+                <span class="dps-split">(<span id="hud-auto-dps">0</span> 自动)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="top-actions">
+            <div id="hud-stardust-chip" class="stardust-chip hidden">
+              <span>✦</span>
+              <span id="hud-stardust">0</span>
+            </div>
+            <a id="btn-star-top" class="hud-btn star-btn desktop-only" href="https://github.com/amazing-fish/pixel-planet-breaker" target="_blank" rel="noopener noreferrer" title="在 GitHub 上为项目点亮 Star">★ Star</a>
+            <button id="btn-atlas" class="hud-btn" type="button">星图</button>
+            <button id="btn-sfx" class="hud-btn active" type="button">音效</button>
+            <button id="btn-qa" class="hud-btn subtle" type="button">QA</button>
+          </div>
+        </div>
+
+        <!-- Planetary Ore Market Strip -->
+        <div id="ore-market-bar" class="ore-market-bar">
+          <span id="hud-ore-badge" class="ore-badge">
+            <span id="hud-ore-dot" class="ore-dot"></span>
+            <span id="hud-ore-name">翡翠原矿</span>
+          </span>
+          <span class="ore-price">单价 <strong id="hud-ore-price">1.00</strong> 星币/枚</span>
+          <span class="spacer"></span>
+          <span class="ore-mined">本星已采 <strong id="hud-ore-mined">0</strong></span>
+        </div>
+      </header>
+
+      <div class="planet-progress-bar">
+        <div class="planet-meta">
+          <span id="hud-planet-name" class="planet-title">翠玉荒星</span>
+          <span id="hud-sector" class="sector-pill">SECTOR I</span>
+          <span class="spacer"></span>
+          <span id="hud-destroy-stats" class="destroy-stats">摧毁 0.0% · 星核 0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="hud-destroy-fill" class="progress-fill"></div>
+          <div class="progress-threshold" title="75% 结构失稳线"></div>
+        </div>
+      </div>
+
+      <div id="canvas-wrap" class="canvas-wrap">
+        <canvas id="game-canvas"></canvas>
+        <div class="canvas-hint">轻点/按住任意武器连发 · 拖拽 3D 旋转 · 数字键 1-5 切武器</div>
+        <div id="event-banner" class="event-banner hidden"></div>
+      </div>
+
+      <footer class="ammo-bar">
+        <!-- Quick-Switch Weapon Hotbar (1-5) -->
+        <div id="weapon-hotbar" class="weapon-hotbar"></div>
+
+        <div class="ammo-meta">
+          <span class="ammo-title">弹仓 <strong id="hud-ammo-text">5/5</strong></span>
+          <span id="hud-ammo-regen" class="ammo-regen">+0.45/s</span>
+          <span id="hud-cdr-pill" class="cdr-pill hidden">CD-0%</span>
+          <span class="spacer"></span>
+          <span id="buff-double" class="buff-pill gold hidden">双倍产能 0s</span>
+          <span id="buff-overclock" class="buff-pill cyan hidden">超频 0s</span>
+        </div>
+        <div id="ammo-pips" class="ammo-pips"></div>
+
+        <!-- Auto-Trigger Overdrive Heat & Combo Meter (No Manual Button) -->
+        <div class="overdrive-meter auto-meter">
+          <div class="overdrive-head">
+            <span id="overdrive-label" class="overdrive-label">自动超载充能 0%（满 100% 自动爆发）</span>
+            <span id="combo-badge" class="combo-badge hidden">连击 ×2</span>
+          </div>
+          <div class="overdrive-track">
+            <div id="overdrive-fill" class="overdrive-fill"></div>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Right / Bottom Command Deck -->
+    <aside class="control-deck">
+      <nav class="deck-tabs" role="tablist">
+        <button class="deck-tab" data-tab="weapons" type="button">武器</button>
+        <button class="deck-tab active" data-tab="facilities" type="button">设施</button>
+        <button class="deck-tab" data-tab="upgrades" type="button">强化</button>
+        <button class="deck-tab" data-tab="prestige" type="button">献祭</button>
+      </nav>
+      <div id="deck-body" class="deck-body"></div>
+      <div class="deck-footer">
+        <a class="deck-credit" href="https://github.com/amazing-fish/pixel-planet-breaker" target="_blank" rel="noopener noreferrer">像素碎星 v6.0 · MIT · by amazing-fish</a>
+        <a id="btn-star-footer" class="star-pill" href="https://github.com/amazing-fish/pixel-planet-breaker" target="_blank" rel="noopener noreferrer">★ Star</a>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Collapsible QA Inspector Drawer (hidden by default) -->
+  <div id="qa-drawer" class="qa-drawer hidden">
+    <div class="qa-head">
+      <strong>QA 调试台</strong>
+      <button id="qa-close" class="mini-btn" type="button">×</button>
+    </div>
+    <div class="qa-grid">
+      <button id="qa-gold-1k" class="qa-btn" type="button">+1K 星币</button>
+      <button id="qa-gold-150k" class="qa-btn" type="button">+150K 星币</button>
+      <button id="qa-overdrive" class="qa-btn" type="button">触发自动超载</button>
+      <button id="qa-ammo" class="qa-btn" type="button">弹仓瞬满</button>
+      <button id="qa-scavenger" class="qa-btn" type="button">召唤拾荒者</button>
+      <button id="qa-comet" class="qa-btn" type="button">召唤彗星</button>
+      <button id="qa-offline" class="qa-btn" type="button">模拟离线2h</button>
+      <button id="qa-rollback" class="qa-btn" type="button">测试防调表</button>
+      <button id="qa-reset" class="qa-btn danger" type="button" style="grid-column: span 2;">重置存档</button>
+    </div>
+    <div class="qa-planets">
+      <span>切换星球：</span>
+      <button class="mini-btn" data-jump="0" type="button">1</button>
+      <button class="mini-btn" data-jump="1" type="button">2</button>
+      <button class="mini-btn" data-jump="2" type="button">3</button>
+      <button class="mini-btn" data-jump="3" type="button">4</button>
+      <button class="mini-btn" data-jump="4" type="button">5</button>
+    </div>
+  </div>
+
+  <!-- Modals -->
+  <div id="modal-atlas" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>星系图谱（进度自动留存）</h2>
+        <button id="atlas-close" class="hud-btn" type="button">关闭</button>
+      </div>
+      <div id="atlas-list" class="atlas-list"></div>
+    </div>
+  </div>
+
+  <div id="modal-prestige" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 class="purple">确认星核献祭</h2>
+      <p class="modal-copy">献祭将重置常规星币、武器、升级与设施等级，永久保留已解锁星系的弹仓上限、星尘精华与星尘科技。</p>
+      <div id="prestige-preview-val" class="modal-highlight">+0 ✦星尘</div>
+      <div class="modal-actions">
+        <button id="prestige-cancel" class="deck-btn secondary" type="button">取消</button>
+        <button id="prestige-confirm" class="deck-btn prestige" type="button">确认献祭</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="modal-offline" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h2 id="offline-title" class="gold">离线挂机结算</h2>
+      <p id="offline-desc" class="modal-copy"></p>
+      <div id="offline-val" class="modal-highlight">+0</div>
+      <button id="offline-close" class="deck-btn primary" type="button">确认领取</button>
+    </div>
+  </div>
+
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>

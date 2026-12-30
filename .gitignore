@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-single/
+.hvigor/
+oh_modules/
+entry/build/
+build/
+.idea/
+.DS_Store
+*.log
+*.hap
+*.app
+*.p12
+*.cer
+*.p7b

@@ -1,0 +1,346 @@
+import { common } from '@kit.AbilityKit';
+import { FacilityId } from '../../core/config/FacilitiesConfig';
+import { PrestigeTechId, UpgradeId } from '../../core/config/UpgradesConfig';
+import { WeaponId } from '../../core/config/WeaponsConfig';
+import { HudSnapshot } from '../../core/model/GameState';
+import { GameEngine } from '../../core/simulation/GameEngine';
+import { OfflineCalcResult } from '../../core/simulation/OfflineCalculator';
+import { AudioHapticsAdapter } from '../../platform/AudioHapticsAdapter';
+import { FrameLoopAdapter } from '../../platform/FrameLoopAdapter';
+import { createArkOffscreenCanvas, wrapArkCanvasContext } from '../../platform/HarmonyCanvasAdapter';
+import { SaveStorage } from '../../platform/SaveStorage';
+import { PixelCanvasRenderer } from '../../render/PixelCanvasRenderer';
+import { AmmoBar } from '../components/AmmoBar';
+import { GalaxyAtlasModal } from '../components/GalaxyAtlasModal';
+import { OfflineModal } from '../components/OfflineModal';
+import { PrestigeModal } from '../components/PrestigeModal';
+import { TopHudBar } from '../components/TopHudBar';
+import { UpgradeDrawer } from '../components/UpgradeDrawer';
+
+@Entry
+@Component
+struct GamePage {
+  private canvasSettings: RenderingContextSettings = new RenderingContextSettings(true);
+  private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.canvasSettings);
+  private engine: GameEngine = new GameEngine();
+  private renderer: PixelCanvasRenderer = new PixelCanvasRenderer(createArkOffscreenCanvas);
+  private storage: SaveStorage = new SaveStorage();
+  private audioHaptics: AudioHapticsAdapter = new AudioHapticsAdapter();
+  private frameLoop: FrameLoopAdapter | null = null;
+  private detachEvents: (() => void) | null = null;
+  private unsubHud: (() => void) | null = null;
+  private canvasWidthVp: number = 390;
+  private canvasHeightVp: number = 460;
+
+  @State hud: HudSnapshot = this.engine.buildHudSnapshot();
+  @State isWideLayout: boolean = false;
+  @State showAtlas: boolean = false;
+  @State showPrestigeModal: boolean = false;
+  @State showOfflineModal: boolean = false;
+  @State offlineCappedSec: number = 0;
+  @State offlineGold: number = 0;
+  @State offlinePlanets: number = 0;
+  @State offlineTampered: boolean = false;
+
+  @StorageProp('appInForeground') @Watch('onLifecycleChange') appInForeground: boolean = true;
+
+  aboutToAppear(): void {
+    this.initPlatform();
+  }
+
+  aboutToDisappear(): void {
+    if (this.frameLoop !== null) {
+      this.frameLoop.stop();
+      this.frameLoop = null;
+    }
+    if (this.detachEvents !== null) {
+      this.detachEvents();
+      this.detachEvents = null;
+    }
+    if (this.unsubHud !== null) {
+      this.unsubHud();
+      this.unsubHud = null;
+    }
+    this.engine.triggerSave();
+    this.audioHaptics.release().catch(() => {});
+  }
+
+  private async initPlatform(): Promise<void> {
+    const context = getContext(this) as common.UIAbilityContext;
+    await this.storage.init(context);
+    await this.audioHaptics.init();
+
+    const loaded = await this.storage.load();
+    if (loaded !== null) {
+      this.engine.importSaveJson(JSON.stringify(loaded));
+      const offline: OfflineCalcResult = this.engine.applyOfflineCalculation(Date.now());
+      if (offline.tampered || offline.goldEarned > 0) {
+        this.offlineCappedSec = offline.cappedSec;
+        this.offlineGold = offline.goldEarned;
+        this.offlinePlanets = offline.planetsAdvanced;
+        this.offlineTampered = offline.tampered;
+        this.showOfflineModal = true;
+      }
+    }
+
+    this.audioHaptics.setSfxEnabled(this.engine.save.settings.sfxEnabled);
+    this.audioHaptics.setHapticsEnabled(this.engine.save.settings.hapticsEnabled);
+
+    this.engine.setSaveCallback((data) => {
+      this.storage.save(data).catch(() => {});
+    });
+
+    this.detachEvents = this.renderer.attachEngineEvents(this.engine);
+    this.engine.bus.audioCue.on((p) => {
+      this.audioHaptics.playCue(p.cue, p.gain);
+    });
+    this.engine.bus.hapticCue.on((p) => {
+      this.audioHaptics.triggerHaptic(p.tier);
+    });
+
+    // Strict ArkUI state isolation: ONLY update @State from 150ms throttled snapshot!
+    this.unsubHud = this.engine.onHudUpdate((snap: HudSnapshot) => {
+      this.hud = snap;
+    });
+
+    this.frameLoop = new FrameLoopAdapter((dtSec: number) => {
+      if (!this.renderer.vfx.consumeHitstop(dtSec)) {
+        this.engine.stepFrame(dtSec);
+      }
+      const wrapped = wrapArkCanvasContext(this.canvasCtx);
+      this.renderer.renderFrame(wrapped, this.engine, dtSec);
+    });
+    if (this.appInForeground) {
+      this.frameLoop.start();
+    }
+  }
+
+  private openGithubRepo(): void {
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      context.startAbility({
+        action: 'ohos.want.action.viewData',
+        entities: ['entity.system.browsable'],
+        uri: 'https://github.com/amazing-fish/pixel-planet-breaker'
+      }).catch(() => {});
+    } catch (_err) {
+      // Ignore if system browser handler is unavailable
+    }
+  }
+
+  private onLifecycleChange(): void {
+    if (this.appInForeground) {
+      const offline: OfflineCalcResult = this.engine.applyOfflineCalculation(Date.now());
+      if (offline.tampered || offline.goldEarned > 0) {
+        this.offlineCappedSec = offline.cappedSec;
+        this.offlineGold = offline.goldEarned;
+        this.offlinePlanets = offline.planetsAdvanced;
+        this.offlineTampered = offline.tampered;
+        this.showOfflineModal = true;
+      }
+      if (this.frameLoop !== null) {
+        this.frameLoop.start();
+      }
+    } else {
+      if (this.frameLoop !== null) {
+        this.frameLoop.stop();
+      }
+      this.engine.triggerSave();
+    }
+  }
+
+  private updateCanvasViewport(w: number, h: number): void {
+    this.canvasWidthVp = w;
+    this.canvasHeightVp = h;
+    const minDim: number = Math.min(w, h);
+    const drawRadius: number = Math.max(76, Math.min(168, minDim * 0.30));
+    this.engine.setViewport({
+      width: w,
+      height: h,
+      planetCx: w * 0.5,
+      planetCy: h * 0.5,
+      planetDrawRadius: drawRadius,
+      goldAnchorX: 60,
+      goldAnchorY: 20
+    });
+  }
+
+  private handleCanvasTouch(event: TouchEvent): void {
+    if (event.touches.length === 0 && event.changedTouches.length === 0) {
+      return;
+    }
+    const touch: TouchObject = event.changedTouches.length > 0 ? event.changedTouches[0] : event.touches[0];
+    if (event.type === TouchType.Down) {
+      this.engine.onPointerDown(touch.id, touch.x, touch.y);
+    } else if (event.type === TouchType.Move) {
+      this.engine.onPointerMove(touch.id, touch.x, touch.y);
+    } else if (event.type === TouchType.Up) {
+      this.engine.onPointerUp(touch.id, touch.x, touch.y);
+    } else if (event.type === TouchType.Cancel) {
+      this.engine.onPointerCancel();
+    }
+  }
+
+  @Builder
+  GameStage() {
+    Column({ space: 0 }) {
+      TopHudBar({
+        hud: this.hud,
+        onOpenAtlas: () => {
+          this.showAtlas = true;
+        },
+        onToggleSfx: () => {
+          const enabled: boolean = this.engine.toggleSfx();
+          this.audioHaptics.setSfxEnabled(enabled);
+        }
+      })
+
+      Stack() {
+        Canvas(this.canvasCtx)
+          .width('100%')
+          .height('100%')
+          .onReady(() => {
+            this.updateCanvasViewport(this.canvasWidthVp, this.canvasHeightVp);
+          })
+          .onAreaChange((_oldVal: Area, newVal: Area) => {
+            const w: number = Number(newVal.width);
+            const h: number = Number(newVal.height);
+            if (w > 20 && h > 20) {
+              this.updateCanvasViewport(w, h);
+            }
+          })
+          .onTouch((event: TouchEvent) => {
+            this.handleCanvasTouch(event);
+          })
+
+        Text('轻点/按住任意武器连发 · 拖拽 3D 旋转星球')
+          .fontSize(11)
+          .fontColor('rgba(200, 198, 238, 0.55)')
+          .position({ x: 14, y: 10 })
+          .hitTestBehavior(HitTestMode.None)
+      }
+      .layoutWeight(1)
+      .width('100%')
+
+      AmmoBar({
+        hud: this.hud,
+        onSelectWeapon: (id: WeaponId) => {
+          this.engine.buyOrEquipWeapon(id);
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  ControlDeck() {
+    UpgradeDrawer({
+      hud: this.hud,
+      onSelectWeapon: (id: WeaponId) => {
+        this.engine.buyOrEquipWeapon(id);
+      },
+      onBuyFacility: (id: FacilityId, count: number) => {
+        this.engine.buyFacility(id, count);
+      },
+      onBuyUpgrade: (id: UpgradeId, count: number) => {
+        this.engine.buyUpgrade(id, count);
+      },
+      onBuyPrestigeTech: (id: PrestigeTechId) => {
+        this.engine.buyPrestigeTech(id);
+      },
+      onOpenPrestigeModal: () => {
+        this.showPrestigeModal = true;
+      },
+      onOpenRepo: () => {
+        this.openGithubRepo();
+      }
+    })
+  }
+
+  build() {
+    Stack() {
+      if (this.isWideLayout) {
+        // Foldable / Tablet landscape side-by-side split (>= 600vp)
+        Row({ space: 0 }) {
+          Column() {
+            this.GameStage()
+          }
+          .layoutWeight(1)
+          .height('100%')
+
+          Column() {
+            this.ControlDeck()
+          }
+          .width(360)
+          .height('100%')
+        }
+        .width('100%')
+        .height('100%')
+      } else {
+        // Slab phone stacked layout
+        Column({ space: 0 }) {
+          Column() {
+            this.GameStage()
+          }
+          .layoutWeight(1.18)
+          .width('100%')
+
+          Column() {
+            this.ControlDeck()
+          }
+          .layoutWeight(1)
+          .width('100%')
+        }
+        .width('100%')
+        .height('100%')
+      }
+
+      if (this.showAtlas) {
+        GalaxyAtlasModal({
+          highestPlanetCleared: this.hud.highestPlanetCleared,
+          currentPlanetIndex: this.hud.planetIndex,
+          planetProgressList: this.hud.planetProgressList,
+          onSelectPlanet: (index: number) => {
+            this.engine.jumpToPlanet(index);
+          },
+          onClose: () => {
+            this.showAtlas = false;
+          }
+        })
+      }
+
+      if (this.showPrestigeModal) {
+        PrestigeModal({
+          pendingStardust: this.hud.prestigePending,
+          onConfirm: () => {
+            this.engine.executePrestige();
+            this.showPrestigeModal = false;
+          },
+          onCancel: () => {
+            this.showPrestigeModal = false;
+          }
+        })
+      }
+
+      if (this.showOfflineModal) {
+        OfflineModal({
+          cappedSec: this.offlineCappedSec,
+          goldEarned: this.offlineGold,
+          planetsAdvanced: this.offlinePlanets,
+          tampered: this.offlineTampered,
+          onClose: () => {
+            this.showOfflineModal = false;
+          }
+        })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor('#0B0918')
+    .onAreaChange((_oldVal: Area, newVal: Area) => {
+      const w: number = Number(newVal.width);
+      this.isWideLayout = w >= 600;
+    })
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "像素碎星 v2.0 核心游戏模块"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "像素碎星主入口"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "像素碎星"
+    }
+  ]
+}

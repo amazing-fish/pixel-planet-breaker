@@ -1,0 +1,26 @@
+{
+  "name": "pixel-planet-breaker",
+  "version": "6.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "author": "Ziao Huang (amazing-fish)",
+  "repository": "https://github.com/amazing-fish/pixel-planet-breaker",
+  "description": "Pixel Planet Breaker (像素碎星) v6.0 — HarmonyOS NEXT Stage Model + Zero-Duplication Web Mirror",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "sim:economy": "tsx scripts/economy_benchmark.ts",
+    "dev": "vite",
+    "build": "vite build",
+    "build:singlefile": "vite build --config vite.singlefile.config.ts",
+    "preview": "vite preview --port 4173 --host 127.0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.1.0",
+    "vitest": "^3.0.7"
+  }
+}

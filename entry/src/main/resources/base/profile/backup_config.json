@@ -1,0 +1,11 @@
+{
+  "allowToBackupRestore": true,
+  "fullBackupComponents": [
+    {
+      "include": [
+        "database",
+        "preferences"
+      ]
+    }
+  ]
+}
