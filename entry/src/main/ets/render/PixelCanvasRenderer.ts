@@ -14,7 +14,7 @@ import {
 } from '../core/simulation/GameEngine';
 import { ObjectPool } from './ObjectPool';
 import { PlanetLightingCache } from './PlanetLightingCache';
-import { ICanvas2D, OffscreenCanvasFactory, rgbToCss } from './RenderTypes';
+import { ICanvas2D, IGradient, OffscreenCanvasFactory, rgbToCss } from './RenderTypes';
 import { VfxController } from './VfxController';
 import {
   buildAeroCarrierModel,
@@ -69,6 +69,7 @@ interface CraterAfterglow {
 
 const CYAN_RGB: RgbColor = { r: 110, g: 242, b: 214 };
 const GOLD_RGB: RgbColor = { r: 255, g: 229, b: 110 };
+const STAR_COLORS: string[] = ['#E6E2FF', '#A7D8FF', '#FFE6B3', '#C9A8FF', '#91F2E4'];
 
 export class PixelCanvasRenderer {
   readonly lightingCache: PlanetLightingCache;
@@ -77,9 +78,26 @@ export class PixelCanvasRenderer {
   private readonly voxel3d: VoxelRenderer3D = new VoxelRenderer3D();
   private readonly tmpMat: Mat3 = createMat3();
   private readonly stars: StarPoint[] = [];
+  private readonly dimStarsByColor: StarPoint[][] = [];
+  private readonly brightStars: StarPoint[] = [];
   private readonly afterglows: CraterAfterglow[] = [];
   private afterglowCursor: number = 0;
   private richPopupCooldown: number = 0;
+
+  private cachedBgGrad: IGradient | null = null;
+  private cachedNebMainGrad: IGradient | null = null;
+  private cachedNebAccentGrad: IGradient | null = null;
+  private cachedHaloGrad: IGradient | null = null;
+  private lastBgW: number = -1;
+  private lastBgH: number = -1;
+  private lastBgCx: number = -1;
+  private lastBgCy: number = -1;
+  private lastBgDrawR: number = -1;
+  private lastBgAccent: string = '';
+  private lastBgHaloInner: string = '';
+  private lastBgHaloOuter: string = '';
+  private lastBgOverdrive: boolean = false;
+  private lastBgCtx: ICanvas2D | null = null;
 
   constructor(createOffscreenCanvas: OffscreenCanvasFactory) {
     this.lightingCache = new PlanetLightingCache(createOffscreenCanvas);
@@ -106,21 +124,31 @@ export class PixelCanvasRenderer {
   }
 
   private initStarfield(): void {
-    const colors: string[] = ['#E6E2FF', '#A7D8FF', '#FFE6B3', '#C9A8FF', '#91F2E4'];
+    for (let c = 0; c < STAR_COLORS.length; c++) {
+      this.dimStarsByColor.push([]);
+    }
     let seed: number = 31415926;
     const rand = (): number => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
     for (let i = 0; i < 95; i++) {
-      this.stars.push({
+      const colorIdx: number = Math.floor(rand() * STAR_COLORS.length);
+      const size: number = rand() > 0.84 ? 3 : (rand() > 0.45 ? 2 : 1);
+      const star: StarPoint = {
         xNorm: rand(),
         yNorm: rand(),
-        size: rand() > 0.84 ? 3 : (rand() > 0.45 ? 2 : 1),
+        size,
         phase: rand() * Math.PI * 2,
         speed: 0.7 + rand() * 1.9,
-        color: colors[Math.floor(rand() * colors.length)]
-      });
+        color: STAR_COLORS[colorIdx]
+      };
+      this.stars.push(star);
+      if (size === 1) {
+        this.dimStarsByColor[colorIdx].push(star);
+      } else {
+        this.brightStars.push(star);
+      }
     }
   }
 
@@ -574,49 +602,121 @@ export class PixelCanvasRenderer {
     palette: PlanetPalette,
     overdrive: boolean
   ): void {
-    const bg = ctx.createLinearGradient(0, 0, 0, h);
-    bg.addColorStop(0.0, '#050510');
-    bg.addColorStop(0.52, overdrive ? '#160f24' : '#0a091b');
-    bg.addColorStop(1.0, '#060614');
-    ctx.fillStyle = bg;
+    const mainR: number = Math.max(w, h) * 0.58;
+    const accX: number = cx - drawR * 1.15;
+    const accY: number = cy - drawR * 0.85;
+    const accR: number = Math.max(w, h) * 0.36;
+    const haloR: number = drawR * 1.34;
+    const rCx: number = Math.round(cx);
+    const rCy: number = Math.round(cy);
+    const rDrawR: number = Math.round(drawR);
+
+    if (
+      ctx !== this.lastBgCtx ||
+      w !== this.lastBgW ||
+      h !== this.lastBgH ||
+      rCx !== this.lastBgCx ||
+      rCy !== this.lastBgCy ||
+      rDrawR !== this.lastBgDrawR ||
+      palette.bgAccent !== this.lastBgAccent ||
+      palette.haloInner !== this.lastBgHaloInner ||
+      palette.haloOuter !== this.lastBgHaloOuter ||
+      overdrive !== this.lastBgOverdrive ||
+      this.cachedBgGrad === null ||
+      this.cachedNebMainGrad === null ||
+      this.cachedNebAccentGrad === null ||
+      this.cachedHaloGrad === null
+    ) {
+      const bg = ctx.createLinearGradient(0, 0, 0, h);
+      bg.addColorStop(0.0, '#050510');
+      bg.addColorStop(0.52, overdrive ? '#160f24' : '#0a091b');
+      bg.addColorStop(1.0, '#060614');
+      this.cachedBgGrad = bg;
+
+      const nebMain = ctx.createRadialGradient(cx, cy, drawR * 0.25, cx, cy, mainR);
+      nebMain.addColorStop(0.0, overdrive ? 'rgba(247, 200, 96, 0.16)' : palette.bgAccent);
+      nebMain.addColorStop(0.55, 'rgba(34, 42, 86, 0.08)');
+      nebMain.addColorStop(1.0, 'rgba(8, 7, 22, 0.0)');
+      this.cachedNebMainGrad = nebMain;
+
+      const nebAccent = ctx.createRadialGradient(accX, accY, 8, accX, accY, accR);
+      nebAccent.addColorStop(0.0, 'rgba(92, 128, 224, 0.075)');
+      nebAccent.addColorStop(1.0, 'rgba(8, 7, 22, 0.0)');
+      this.cachedNebAccentGrad = nebAccent;
+
+      // Origin-centered halo gradient translated to (haloCx, haloCy) avoids rebuilding during recoil
+      const halo = ctx.createRadialGradient(0, 0, drawR * 0.90, 0, 0, haloR);
+      halo.addColorStop(0.0, overdrive ? 'rgba(247, 215, 116, 0.28)' : palette.haloInner);
+      halo.addColorStop(0.55, overdrive ? 'rgba(255, 160, 62, 0.08)' : palette.bgAccent);
+      halo.addColorStop(1.0, palette.haloOuter);
+      this.cachedHaloGrad = halo;
+
+      this.lastBgW = w;
+      this.lastBgH = h;
+      this.lastBgCx = rCx;
+      this.lastBgCy = rCy;
+      this.lastBgDrawR = rDrawR;
+      this.lastBgAccent = palette.bgAccent;
+      this.lastBgHaloInner = palette.haloInner;
+      this.lastBgHaloOuter = palette.haloOuter;
+      this.lastBgOverdrive = overdrive;
+      this.lastBgCtx = ctx;
+    }
+
+    ctx.fillStyle = this.cachedBgGrad;
     ctx.fillRect(0, 0, w, h);
 
-    // Subtle angled dual-lobe nebula wash for atmospheric depth
-    const nebMain = ctx.createRadialGradient(cx, cy, drawR * 0.25, cx, cy, Math.max(w, h) * 0.58);
-    nebMain.addColorStop(0.0, overdrive ? 'rgba(247, 200, 96, 0.16)' : palette.bgAccent);
-    nebMain.addColorStop(0.55, 'rgba(34, 42, 86, 0.08)');
-    nebMain.addColorStop(1.0, 'rgba(8, 7, 22, 0.0)');
-    ctx.fillStyle = nebMain;
-    ctx.fillRect(0, 0, w, h);
+    // Clamped nebula bounding rectangles avoid full-screen overdraw
+    const mX0: number = Math.max(0, Math.floor(cx - mainR));
+    const mY0: number = Math.max(0, Math.floor(cy - mainR));
+    const mX1: number = Math.min(w, Math.ceil(cx + mainR));
+    const mY1: number = Math.min(h, Math.ceil(cy + mainR));
+    if (mX1 > mX0 && mY1 > mY0) {
+      ctx.fillStyle = this.cachedNebMainGrad;
+      ctx.fillRect(mX0, mY0, mX1 - mX0, mY1 - mY0);
+    }
 
-    const nebAccent = ctx.createRadialGradient(cx - drawR * 1.15, cy - drawR * 0.85, 8, cx - drawR * 1.15, cy - drawR * 0.85, Math.max(w, h) * 0.36);
-    nebAccent.addColorStop(0.0, 'rgba(92, 128, 224, 0.075)');
-    nebAccent.addColorStop(1.0, 'rgba(8, 7, 22, 0.0)');
-    ctx.fillStyle = nebAccent;
-    ctx.fillRect(0, 0, w, h);
+    const aX0: number = Math.max(0, Math.floor(accX - accR));
+    const aY0: number = Math.max(0, Math.floor(accY - accR));
+    const aX1: number = Math.min(w, Math.ceil(accX + accR));
+    const aY1: number = Math.min(h, Math.ceil(accY + accR));
+    if (aX1 > aX0 && aY1 > aY0) {
+      ctx.fillStyle = this.cachedNebAccentGrad;
+      ctx.fillRect(aX0, aY0, aX1 - aX0, aY1 - aY0);
+    }
 
-    // 2-tier crisp pixel starfield with occasional 4-point cross sparkles
-    for (let i = 0; i < this.stars.length; i++) {
-      const s: StarPoint = this.stars[i];
+    // Batched dim stars: 5 color buckets at a single globalAlpha (no per-star sin/fillStyle)
+    const prevAlpha: number = ctx.globalAlpha;
+    ctx.globalAlpha = 0.34;
+    for (let c = 0; c < this.dimStarsByColor.length; c++) {
+      const bucket: StarPoint[] = this.dimStarsByColor[c];
+      if (bucket.length === 0) continue;
+      ctx.fillStyle = STAR_COLORS[c];
+      for (let i = 0; i < bucket.length; i++) {
+        const s: StarPoint = bucket[i];
+        ctx.fillRect(Math.round(s.xNorm * w), Math.round(s.yNorm * h), 1, 1);
+      }
+    }
+
+    // Twinkling foreground bright stars with rare 4-point cross sparkles
+    for (let i = 0; i < this.brightStars.length; i++) {
+      const s: StarPoint = this.brightStars[i];
       const sx: number = Math.round(s.xNorm * w);
       const sy: number = Math.round(s.yNorm * h);
-      const twinkle: number = s.size === 1
-        ? 0.22 + 0.34 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase))
-        : 0.42 + 0.52 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
+      const twinkle: number = 0.42 + 0.52 * (0.5 + 0.5 * Math.sin(t * s.speed + s.phase));
       ctx.globalAlpha = twinkle;
       ctx.fillStyle = s.color;
       ctx.fillRect(sx, sy, s.size, s.size);
-      if (s.size === 3 && i % 13 === 0) {
+      if (s.size === 3 && i % 7 === 0) {
         ctx.globalAlpha = twinkle * 0.42;
         ctx.fillRect(sx - 3, sy + 1, 9, 1);
         ctx.fillRect(sx + 1, sy - 3, 1, 9);
       }
     }
-    ctx.globalAlpha = 1;
+    ctx.globalAlpha = prevAlpha;
 
     // Ultra-subtle tactical orbital compass framing ring behind the planet
     const ringR: number = drawR * 1.38;
-    ctx.save();
     ctx.strokeStyle = overdrive ? 'rgba(247, 215, 116, 0.14)' : 'rgba(148, 178, 255, 0.065)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -632,17 +732,14 @@ export class PixelCanvasRenderer {
       ctx.lineTo(cx + Math.cos(ang) * (ringR + 5), cy + Math.sin(ang) * (ringR + 5));
       ctx.stroke();
     }
-    ctx.restore();
 
-    // Cleaner, tighter atmospheric corona following the recoiling planet center
-    const halo = ctx.createRadialGradient(haloCx, haloCy, drawR * 0.90, haloCx, haloCy, drawR * 1.34);
-    halo.addColorStop(0.0, overdrive ? 'rgba(247, 215, 116, 0.28)' : palette.haloInner);
-    halo.addColorStop(0.55, overdrive ? 'rgba(255, 160, 62, 0.08)' : palette.bgAccent);
-    halo.addColorStop(1.0, palette.haloOuter);
-    ctx.fillStyle = halo;
+    // Cleaner, tighter atmospheric corona following the recoiling planet center via translate
+    ctx.translate(haloCx, haloCy);
+    ctx.fillStyle = this.cachedHaloGrad;
     ctx.beginPath();
-    ctx.arc(haloCx, haloCy, drawR * 1.34, 0, Math.PI * 2);
+    ctx.arc(0, 0, haloR, 0, Math.PI * 2);
     ctx.fill();
+    ctx.translate(-haloCx, -haloCy);
   }
 
   private drawFacilitiesHalf(
@@ -928,16 +1025,16 @@ export class PixelCanvasRenderer {
       // 2. Stepped voxel-cube wake trail (no smooth vector ribbons!)
       if (p.phase === 'flying' && p.trail.length >= 2) {
         const baseCube: number = p.weapon.id === 'meteor' ? pxStep * 3.2 : (p.isSubMunition ? pxStep * 1.4 : pxStep * 2.0);
+        const prevAlpha: number = ctx.globalAlpha;
         for (let k = 0; k < p.trail.length - 1; k++) {
           const frac: number = (k + 1) / p.trail.length;
           const sz: number = Math.max(pxStep, Math.round((baseCube * frac) / pxStep) * pxStep);
           const tp = p.trail[k];
-          ctx.save();
           ctx.globalAlpha = frac * frac * 0.72;
           ctx.fillStyle = (p.weapon.id === 'meteor' && k % 2 === 0) ? '#FFE56E' : accent;
           ctx.fillRect(Math.round(tp.x / pxStep) * pxStep - sz * 0.5, Math.round(tp.y / pxStep) * pxStep - sz * 0.5, sz, sz);
-          ctx.restore();
         }
+        ctx.globalAlpha = prevAlpha;
       }
 
       // 3. Special phase VFX + True 3D Voxel Projectile Model
@@ -1011,14 +1108,14 @@ export class PixelCanvasRenderer {
       }
     } else {
       const dir: number = ev.vxNorm >= 0 ? -1 : 1;
+      const prevAlpha: number = ctx.globalAlpha;
       for (let i = 1; i <= 6; i++) {
-        ctx.save();
         ctx.globalAlpha = Math.max(0.1, 0.85 - i * 0.13);
         ctx.fillStyle = i % 2 === 0 ? '#78F8E0' : '#FFE46B';
         const s: number = Math.max(pxStep, Math.round((13 - i * 1.8) / pxStep) * pxStep);
         ctx.fillRect(ex + dir * i * 9 - s * 0.5, ey - dir * i * 2.5 - s * 0.5, s, s);
-        ctx.restore();
       }
+      ctx.globalAlpha = prevAlpha;
       mat3FromEuler(this.tmpMat, t * 2.5, t * 3.1, 0.4);
       this.voxel3d.drawModel(ctx, buildCometModel(), ex, ey, Math.max(3.2, pxStep * 1.6), this.tmpMat, scorch, pxStep);
     }
@@ -1066,13 +1163,17 @@ export class PixelCanvasRenderer {
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    let lastFontSize: number = -1;
     for (let i = 0; i < this.pool.texts.length; i++) {
       const t = this.pool.texts[i];
       if (!t.active) continue;
       const alpha: number = Math.min(1, (t.life / t.maxLife) * 1.4);
       ctx.globalAlpha = Math.max(0, alpha);
       const fontSize: number = Math.round(13 * t.scale);
-      ctx.font = `700 ${fontSize}px monospace`;
+      if (fontSize !== lastFontSize) {
+        ctx.font = `700 ${fontSize}px monospace`;
+        lastFontSize = fontSize;
+      }
       ctx.fillStyle = 'rgba(10, 8, 24, 0.85)';
       ctx.fillText(t.text, Math.round(t.x) + 1, Math.round(t.y) + 1);
       ctx.fillStyle = t.color;

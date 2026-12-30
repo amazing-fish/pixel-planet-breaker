@@ -201,6 +201,8 @@ export class ObjectPool {
 
   update(dt: number, anchorX: number, anchorY: number, planetCx: number = anchorX, planetCy: number = anchorY): void {
     const dragPow: number = dt * 60;
+    let lastDrag: number = -1;
+    let lastDragFactor: number = 1;
     for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
       const p: ParticleItem = this.particles[i];
       if (!p.active) continue;
@@ -209,22 +211,27 @@ export class ObjectPool {
         p.active = false;
         continue;
       }
-      const d: number = Math.pow(p.drag, dragPow);
-      p.vx *= d;
-      p.vy *= d;
+      if (p.drag !== lastDrag) {
+        lastDrag = p.drag;
+        lastDragFactor = Math.pow(p.drag, dragPow);
+      }
+      p.vx *= lastDragFactor;
+      p.vy *= lastDragFactor;
       if (p.gravity > 0) {
         const dx: number = planetCx - p.x;
         const dy: number = planetCy - p.y;
         const dist: number = Math.sqrt(dx * dx + dy * dy);
         if (dist > 14) {
-          p.vx += (dx / dist) * p.gravity * 3.2 * dt;
-          p.vy += (dy / dist) * p.gravity * 3.2 * dt;
+          const gStep: number = (p.gravity * 3.2 * dt) / dist;
+          p.vx += dx * gStep;
+          p.vy += dy * gStep;
         }
       }
       p.x += p.vx * dt;
       p.y += p.vy * dt;
     }
 
+    const textDamp: number = Math.pow(0.94, dragPow);
     for (let i = 0; i < FLOATING_TEXT_POOL_SIZE; i++) {
       const t: FloatingTextItem = this.texts[i];
       if (!t.active) continue;
@@ -234,17 +241,19 @@ export class ObjectPool {
         continue;
       }
       t.y += t.vy * dt;
-      t.vy *= Math.pow(0.94, dragPow);
+      t.vy *= textDamp;
     }
 
+    const gemSlowDamp: number = Math.pow(0.92, dragPow);
+    const gemFastDamp: number = Math.pow(0.88, dragPow);
     for (let i = 0; i < GEM_POOL_SIZE; i++) {
       const g: GemItem = this.gems[i];
       if (!g.active) continue;
       g.age += dt;
       const delay: number = g.instantVacuum ? 0 : 0.22;
       if (g.age < delay) {
-        g.vx *= Math.pow(0.92, dragPow);
-        g.vy *= Math.pow(0.92, dragPow);
+        g.vx *= gemSlowDamp;
+        g.vy *= gemSlowDamp;
         g.x += g.vx * dt;
         g.y += g.vy * dt;
       } else {
@@ -256,13 +265,12 @@ export class ObjectPool {
           continue;
         }
         const accel: number = g.instantVacuum ? 2400 : 1250;
-        const ux: number = dx / dist;
-        const uy: number = dy / dist;
-        g.vx += ux * accel * dt;
-        g.vy += uy * accel * dt;
-        const damp: number = g.instantVacuum ? 0.88 : 0.92;
-        g.vx *= Math.pow(damp, dragPow);
-        g.vy *= Math.pow(damp, dragPow);
+        const step: number = (accel * dt) / dist;
+        g.vx += dx * step;
+        g.vy += dy * step;
+        const damp: number = g.instantVacuum ? gemFastDamp : gemSlowDamp;
+        g.vx *= damp;
+        g.vy *= damp;
         g.x += g.vx * dt;
         g.y += g.vy * dt;
       }
@@ -276,8 +284,8 @@ export class ObjectPool {
         s.active = false;
         continue;
       }
-      const progress: number = 1 - s.life / s.maxLife;
-      const eased: number = 1 - Math.pow(1 - progress, 3);
+      const inv: number = s.life / s.maxLife;
+      const eased: number = 1 - inv * inv * inv;
       s.radius = s.maxRadius * eased;
     }
   }

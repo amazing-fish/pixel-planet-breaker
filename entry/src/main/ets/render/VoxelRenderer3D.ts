@@ -153,13 +153,30 @@ const FACE_CORNERS: number[] = [
   0, 2, 3, 1  // -Z
 ];
 
+const SHADE_CSS_CACHE_LIMIT: number = 1024;
+const SHADE_CSS_CACHE: Map<number, string> = new Map<number, string>();
+
+function cachedRgbCss(r: number, g: number, b: number): string {
+  const cr: number = Math.max(0, Math.min(255, Math.round(r)));
+  const cg: number = Math.max(0, Math.min(255, Math.round(g)));
+  const cb: number = Math.max(0, Math.min(255, Math.round(b)));
+  const key: number = (cr << 16) | (cg << 8) | cb;
+  const hit: string | undefined = SHADE_CSS_CACHE.get(key);
+  if (hit !== undefined) {
+    return hit;
+  }
+  if (SHADE_CSS_CACHE.size >= SHADE_CSS_CACHE_LIMIT) {
+    SHADE_CSS_CACHE.clear();
+  }
+  const css: string = `rgb(${cr},${cg},${cb})`;
+  SHADE_CSS_CACHE.set(key, css);
+  return css;
+}
+
 function shadeRgbToCss(base: RgbColor, ndl: number, scorch: RgbColor, emissive: boolean): string {
   if (emissive) {
     const boost: number = 1.04 + Math.max(0, ndl) * 0.14;
-    const r: number = Math.min(255, Math.round(base.r * boost));
-    const g: number = Math.min(255, Math.round(base.g * boost));
-    const b: number = Math.min(255, Math.round(base.b * boost));
-    return `rgb(${r},${g},${b})`;
+    return cachedRgbCss(base.r * boost, base.g * boost, base.b * boost);
   }
   const clampedNdl: number = Math.max(0, ndl);
   const shade: number = 0.28 + clampedNdl * 0.85;
@@ -174,12 +191,12 @@ function shadeRgbToCss(base: RgbColor, ndl: number, scorch: RgbColor, emissive: 
     g += (246 - g) * hi;
     b += (214 - b) * hi;
   }
-  return `rgb(${Math.max(0, Math.min(255, Math.round(r)))},${Math.max(0, Math.min(255, Math.round(g)))},${Math.max(0, Math.min(255, Math.round(b)))})`;
+  return cachedRgbCss(r, g, b);
 }
 
 /**
  * Software 3D voxel-box renderer outputting pixel-stepped quads aligned to the
- * exact nearest-neighbor pixel grid of the 160x160 3D voxel planet.
+ * exact nearest-neighbor pixel grid of the 104x104 3D voxel planet.
  * Pure strict ArkTS with zero per-frame allocations.
  */
 export class VoxelRenderer3D {
@@ -292,6 +309,13 @@ export class VoxelRenderer3D {
       return;
     }
 
+    // Merge vertically contiguous scanlines sharing identical (sx, w) to cut fillRect calls
+    let runActive: boolean = false;
+    let runSx: number = 0;
+    let runW: number = 0;
+    let runStartY: number = 0;
+    let runH: number = 0;
+
     for (let y = startY; y < endY; y += step) {
       const scanY: number = y + step * 0.5;
       let hitMin: number = 1e9;
@@ -314,8 +338,22 @@ export class VoxelRenderer3D {
         const sx: number = Math.floor(hitMin / step) * step;
         const ex: number = Math.ceil(hitMax / step) * step;
         const w: number = Math.max(step, ex - sx);
-        ctx.fillRect(sx, y, w, step);
+        if (runActive && sx === runSx && w === runW && runStartY + runH === y) {
+          runH += step;
+        } else {
+          if (runActive) {
+            ctx.fillRect(runSx, runStartY, runW, runH);
+          }
+          runActive = true;
+          runSx = sx;
+          runW = w;
+          runStartY = y;
+          runH = step;
+        }
       }
+    }
+    if (runActive) {
+      ctx.fillRect(runSx, runStartY, runW, runH);
     }
   }
 }
@@ -336,7 +374,7 @@ export function drawPixelRing(
   const step: number = Math.max(1, Math.round(pxStep));
   const block: number = Math.max(step, Math.round(thickness / step) * step);
   const segs: number = Math.max(12, Math.min(72, Math.ceil((Math.PI * 2 * radius) / Math.max(2, step * 1.15))));
-  ctx.save();
+  const prevAlpha: number = ctx.globalAlpha;
   ctx.globalAlpha = alpha;
   ctx.fillStyle = color;
   for (let i = 0; i < segs; i++) {
@@ -345,7 +383,7 @@ export function drawPixelRing(
     const py: number = Math.round((cy + Math.sin(a) * radius) / step) * step;
     ctx.fillRect(px - block * 0.5, py - block * 0.5, block, block);
   }
-  ctx.restore();
+  ctx.globalAlpha = prevAlpha;
 }
 
 export function drawPixelArc(
@@ -395,7 +433,7 @@ export function drawPixelBeam(
   const outerSize: number = Math.max(step, Math.round(width / step) * step);
   const coreSize: number = Math.max(1, Math.floor(outerSize * 0.5));
 
-  ctx.save();
+  const prevAlpha: number = ctx.globalAlpha;
   ctx.globalAlpha = alpha;
   ctx.fillStyle = outerColor;
   for (let i = 0; i <= steps; i++) {
@@ -411,7 +449,7 @@ export function drawPixelBeam(
     const py: number = Math.round((y0 + dy * t) / step) * step;
     ctx.fillRect(px - coreSize * 0.5, py - coreSize * 0.5, coreSize, coreSize);
   }
-  ctx.restore();
+  ctx.globalAlpha = prevAlpha;
 }
 
 export function drawPixelBracket(

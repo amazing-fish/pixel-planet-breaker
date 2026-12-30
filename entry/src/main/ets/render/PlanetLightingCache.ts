@@ -97,7 +97,7 @@ export class PlanetLightingCache {
         }
       }
       const elapsed: number = pulseTime - this.lastRaycastTime;
-      if (maxRotDiff > 0.018 || (elapsed >= 0.032 && (maxRotDiff > 0.0025 || elapsed >= 0.14))) {
+      if ((maxRotDiff > 0.018 && elapsed >= 0.015) || (elapsed >= 0.032 && (maxRotDiff > 0.0025 || elapsed >= 0.14))) {
         needsRaycast = true;
       }
     }
@@ -145,6 +145,7 @@ export class PlanetLightingCache {
       const tDeltaZ: number = Math.abs(rdz) > 1e-6 ? Math.abs(1 / rdz) : 1e9;
 
       const rMax2: number = BOUND_R * BOUND_R;
+      const invBoundR: number = 1 / BOUND_R;
       const corePulse: number = 0.85 + 0.15 * Math.sin(pulseTime * 4.2);
       const shimmer: number = 0.5 + 0.5 * Math.sin(pulseTime * 3.1);
       const instabPulse: number = instabilityRatio > 0.01
@@ -185,9 +186,9 @@ export class PlanetLightingCache {
           const oy: number = m[1] * sx + m[4] * sy + m[7] * szStart + VOXEL_HALF;
           const oz: number = m[2] * sx + m[5] * sy + m[8] * szStart + VOXEL_HALF;
 
-          let vx: number = Math.floor(ox);
-          let vy: number = Math.floor(oy);
-          let vz: number = Math.floor(oz);
+          let vx: number = ox >= 0 ? (ox | 0) : Math.floor(ox);
+          let vy: number = oy >= 0 ? (oy | 0) : Math.floor(oy);
+          let vz: number = oz >= 0 ? (oz | 0) : Math.floor(oz);
           let tMaxX: number = rdx >= 0 ? (vx + 1 - ox) * tDeltaX : (ox - vx) * tDeltaX;
           let tMaxY: number = rdy >= 0 ? (vy + 1 - oy) * tDeltaY : (oy - vy) * tDeltaY;
           let tMaxZ: number = rdz >= 0 ? (vz + 1 - oz) * tDeltaZ : (oz - vz) * tDeltaZ;
@@ -198,10 +199,12 @@ export class PlanetLightingCache {
           let hitMat: number = MAT_VACUUM;
           let hitIdx: number = -1;
           let hitSteps: number = 0;
+          let entered: boolean = false;
           const maxSteps: number = Math.ceil(szStart * 2 * 1.75) + 4;
 
           for (let st = 0; st < maxSteps; st++) {
-            if (vx >= 0 && vx < VOXEL_DIM && vy >= 0 && vy < VOXEL_DIM && vz >= 0 && vz < VOXEL_DIM) {
+            if (((vx | vy | vz) & -VOXEL_DIM) === 0) {
+              entered = true;
               const idx: number = (vz << 12) | (vy << 6) | vx;
               const mat: number = matGrid[idx];
               if (mat !== MAT_VACUUM) {
@@ -210,6 +213,8 @@ export class PlanetLightingCache {
                 hitSteps = st;
                 break;
               }
+            } else if (entered) {
+              break;
             }
             if (tMaxX < tMaxY) {
               if (tMaxX < tMaxZ) {
@@ -269,10 +274,10 @@ export class PlanetLightingCache {
           const fny: number = m[3] * nxLocal + m[4] * nyLocal + m[5] * nzLocal;
           const fnz: number = m[6] * nxLocal + m[7] * nyLocal + m[8] * nzLocal;
 
-          // Smooth sphere normal for outer crust, crisp voxel face normal inside 3D craters
-          const snx: number = sx / BOUND_R;
-          const sny: number = sy / BOUND_R;
-          const snz: number = Math.sqrt(Math.max(0, 1 - snx * snx - sny * sny));
+          // Smooth sphere normal for outer crust, crisp voxel face normal inside 3D craters (reuse szStart/BOUND_R!)
+          const snx: number = sx * invBoundR;
+          const sny: number = sy * invBoundR;
+          const snz: number = szStart * invBoundR;
           const blend: number = isOuterCrust ? 0.62 : 0.22;
           let wnx: number = fnx * (1 - blend) + snx * blend;
           let wny: number = fny * (1 - blend) + sny * blend;
