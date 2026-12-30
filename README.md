@@ -21,7 +21,7 @@
    - `PixelCanvasRenderer.ts`：深空曜石蓝黑双瓣星云、双层闪烁星野（含稀有十字星芒）、极细战术轨道罗盘环与四向刻度、紧致大气日冕、底部炮台半透明停靠弧线底座。
    - `web/style.css`：全量等宽数字对齐（`tabular-nums`）、卡片顶部微高光倒角（specular bevel）、黑金玻璃质感星币金库、三支柱细线标题分割、立体渐变行动按钮与清晰可读禁用态。
 4. **开源与 HarmonyOS 工程完整性**：
-   - 补齐 512×512 高清像素风应用图标（`AppScope/resources/base/media/app_icon.png`、`entry/src/main/resources/base/media/app_icon.png`、`entry/src/main/resources/base/media/startIcon.png`），由零依赖脚本 [scripts/generate_icons.mjs](scripts/generate_icons.mjs) 生成。
+   - 补齐 1024×1024 高清像素风应用图标（`AppScope/resources/base/media/app_icon.png`、`entry/src/main/resources/base/media/app_icon.png`、`entry/src/main/resources/base/media/startIcon.png`），由零依赖脚本 [scripts/generate_icons.mjs](scripts/generate_icons.mjs) 生成。
    - Web 与 ArkUI 双端内置署名与 GitHub `★ Star` 入口，采用 MIT 协议开源。
 
 ## 目录结构
@@ -35,7 +35,7 @@ PixelPlanetBreaker/
 ├── entry/src/main/ets/ui/            # ArkUI 声明式 HUD 组件
 ├── web/                              # 零代码复制 Web 可玩镜像
 ├── scripts/economy_benchmark.ts      # 12 小时商业经济多画像仿真基准脚本
-├── scripts/generate_icons.mjs        # 零依赖 512×512 像素风图标生成器
+├── scripts/generate_icons.mjs        # 零依赖 1024×1024 像素风图标生成器
 └── tests/                            # Vitest 单元/仿真/ArkTS 合规测试
 ```
 
@@ -43,7 +43,7 @@ PixelPlanetBreaker/
 
 ```bash
 npm install
-node scripts/generate_icons.mjs  # 重新生成 512×512 应用图标
+node scripts/generate_icons.mjs  # 重新生成 1024×1024 应用图标
 npm run sim:economy              # 输出 4 画像商业节奏仿真表
 npm run typecheck                # tsc 严格检查
 npm test                         # Vitest 全量测试
@@ -54,7 +54,7 @@ npm run preview
 
 ## HarmonyOS NEXT HAP 构建说明
 
-本仓库已配齐 Stage 模型配置文件与 512×512 应用图标。由于 `.hap` 编译依赖 DevEco Studio / HarmonyOS SDK 与签名证书（`.p12` / `.cer` / `.p7b`），请在本地安装 DevEco Studio（HarmonyOS NEXT）后执行：
+本仓库已配齐 Stage 模型配置文件与 1024×1024 应用图标。由于 `.hap` 编译依赖 DevEco Studio / HarmonyOS SDK 与签名证书（`.p12` / `.cer` / `.p7b`），请在本地安装 DevEco Studio（HarmonyOS NEXT）后执行：
 
 1. 用 DevEco Studio 打开仓库根目录，在 **Project Structure → Signing Configs** 配置自动签名或正式签名证书。
 2. 直接点击 **Build → Build Hap(s)/APP(s) → Build Hap(s)**，或使用命令行：

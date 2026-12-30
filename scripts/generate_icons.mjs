@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { deflateSync } from 'node:zlib';
 
 const GRID = 32;
-const SCALE = 16; // 32 * 16 = 512x512 crisp nearest-neighbor PNG
+const SCALE = 32; // 32 * 32 = 1024x1024 crisp nearest-neighbor PNG
 const SIZE = GRID * SCALE;
 
 function crc32(buf) {
@@ -159,7 +159,7 @@ setPx(23, 19, C_CORE);
 setPx(25, 21, C_MANTLE);
 setPx(24, 17, C_HOT);
 
-// Upscale 32x32 -> 512x512 with PNG scanline filter byte 0
+// Upscale 32x32 -> 1024x1024 with PNG scanline filter byte 0
 const raw = Buffer.alloc(SIZE * (1 + SIZE * 4));
 for (let y = 0; y < SIZE; y++) {
   const sy = Math.floor(y / SCALE);
