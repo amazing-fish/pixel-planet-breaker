@@ -21,7 +21,7 @@
    - `PixelCanvasRenderer.ts`：深空曜石蓝黑双瓣星云、双层闪烁星野（含稀有十字星芒）、极细战术轨道罗盘环与四向刻度、紧致大气日冕、底部炮台半透明停靠弧线底座。
    - `web/style.css`：全量等宽数字对齐（`tabular-nums`）、卡片顶部微高光倒角（specular bevel）、黑金玻璃质感星币金库、三支柱细线标题分割、立体渐变行动按钮与清晰可读禁用态。
 4. **开源与 HarmonyOS 工程完整性**：
-   - 补齐 1024×1024 高清像素风应用图标（`AppScope/resources/base/media/app_icon.png`、`entry/src/main/resources/base/media/app_icon.png`、`entry/src/main/resources/base/media/startIcon.png`），由零依赖脚本 [scripts/generate_icons.mjs](scripts/generate_icons.mjs) 生成。
+   - 补齐 1024×1024 高清像素风应用图标（`AppScope/resources/base/media/app_icon.png`、`entry/src/main/resources/base/media/app_icon.png`、`entry/src/main/resources/base/media/startIcon.png`）以及 AGC 商店图标（`assets/store/app_icon_1024x1024.png` 与 `assets/store/app_icon_216x216.png`），由零依赖脚本 [scripts/generate_icons.mjs](scripts/generate_icons.mjs) 生成。
    - Web 与 ArkUI 双端内置署名与 GitHub `★ Star` 入口，采用 MIT 协议开源。
 
 ## 目录结构
@@ -29,13 +29,14 @@
 ```text
 PixelPlanetBreaker/
 ├── AppScope/                         # HarmonyOS Stage 应用配置与图标
+├── assets/store/                     # AGC 应用市场图标（1024×1024 & 216×216 PNG）
 ├── entry/src/main/ets/core/          # 严格 ArkTS 纯逻辑层（零 ArkUI / DOM 依赖）
 ├── entry/src/main/ets/render/        # 平台无关 3D 体素渲染与光影管线
 ├── entry/src/main/ets/platform/      # 鸿蒙平台适配层
 ├── entry/src/main/ets/ui/            # ArkUI 声明式 HUD 组件
 ├── web/                              # 零代码复制 Web 可玩镜像
 ├── scripts/economy_benchmark.ts      # 12 小时商业经济多画像仿真基准脚本
-├── scripts/generate_icons.mjs        # 零依赖 1024×1024 像素风图标生成器
+├── scripts/generate_icons.mjs        # 零依赖 1024×1024 & 216×216 像素风图标生成器
 └── tests/                            # Vitest 单元/仿真/ArkTS 合规测试
 ```
 
@@ -43,7 +44,7 @@ PixelPlanetBreaker/
 
 ```bash
 npm install
-node scripts/generate_icons.mjs  # 重新生成 1024×1024 应用图标
+node scripts/generate_icons.mjs  # 重新生成 1024×1024 与 216×216 应用图标
 npm run sim:economy              # 输出 4 画像商业节奏仿真表
 npm run typecheck                # tsc 严格检查
 npm test                         # Vitest 全量测试
