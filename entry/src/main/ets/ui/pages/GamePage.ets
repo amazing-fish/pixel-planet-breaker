@@ -214,7 +214,7 @@ struct GamePage {
 
       if (this.pendingViewportW > 20 && this.pendingViewportH > 20) {
         const minDim: number = Math.min(this.pendingViewportW, this.pendingViewportH);
-        const drawRadius: number = Math.max(76, Math.min(168, minDim * 0.30));
+        const drawRadius: number = Math.max(82, Math.min(176, minDim * 0.32));
         engine.setViewport({
           width: this.pendingViewportW,
           height: this.pendingViewportH,
@@ -307,7 +307,7 @@ struct GamePage {
       return;
     }
     const minDim: number = Math.min(w, h);
-    const drawRadius: number = Math.max(76, Math.min(168, minDim * 0.30));
+    const drawRadius: number = Math.max(82, Math.min(176, minDim * 0.32));
     this.engine.setViewport({
       width: w,
       height: h,
@@ -421,10 +421,10 @@ struct GamePage {
   }
 
   @Builder
-  GameStage(snap: HudSnapshot) {
+  GameStage() {
     Column({ space: 0 }) {
       TopHudBar({
-        hud: snap,
+        hud: this.hud!,
         onOpenAtlas: () => {
           this.showAtlas = true;
         },
@@ -469,7 +469,7 @@ struct GamePage {
       .width('100%')
 
       AmmoBar({
-        hud: snap,
+        hud: this.hud!,
         onSelectWeapon: (id: WeaponId) => {
           if (this.engine !== null) {
             this.engine.buyOrEquipWeapon(id);
@@ -482,9 +482,9 @@ struct GamePage {
   }
 
   @Builder
-  ControlDeck(snap: HudSnapshot) {
+  ControlDeck() {
     UpgradeDrawer({
-      hud: snap,
+      hud: this.hud!,
       onSelectWeapon: (id: WeaponId) => {
         if (this.engine !== null) {
           this.engine.buyOrEquipWeapon(id);
@@ -520,13 +520,13 @@ struct GamePage {
         if (this.isWideLayout) {
           Row({ space: 0 }) {
             Column() {
-              this.GameStage(this.hud!)
+              this.GameStage()
             }
             .layoutWeight(1)
             .height('100%')
 
             Column() {
-              this.ControlDeck(this.hud!)
+              this.ControlDeck()
             }
             .width(360)
             .height('100%')
@@ -536,13 +536,13 @@ struct GamePage {
         } else {
           Column({ space: 0 }) {
             Column() {
-              this.GameStage(this.hud!)
+              this.GameStage()
             }
             .layoutWeight(1.18)
             .width('100%')
 
             Column() {
-              this.ControlDeck(this.hud!)
+              this.ControlDeck()
             }
             .layoutWeight(1)
             .width('100%')

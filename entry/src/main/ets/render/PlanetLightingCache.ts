@@ -14,7 +14,7 @@ import {
 } from '../core/model/PlanetPixelBody';
 import { ICanvas2D, IImageData, IOffscreenCanvas, OffscreenCanvasFactory } from './RenderTypes';
 
-const DEFAULT_RENDER_SIZE: number = 72;
+const DEFAULT_RENDER_SIZE: number = 84;
 const BOUND_R: number = PLANET_VOXEL_RADIUS + 0.9;
 const SIN_LUT_SIZE: number = 64;
 const SIN_LUT_MASK: number = SIN_LUT_SIZE - 1;
@@ -176,7 +176,7 @@ export class PlanetLightingCache {
       const invScaleX: number = BOUND_R / halfW;
       const invScaleY: number = BOUND_R / halfH;
 
-      // Precompute matrix rows for smooth radial normal transform (local -> world is R^T = transpose of m)
+      // Precompute matrix rows for smooth radial normal transform (local -> world is R = m)
       const m0: number = m[0], m1: number = m[1], m2: number = m[2];
       const m3: number = m[3], m4: number = m[4], m5: number = m[5];
       const m6: number = m[6], m7: number = m[7], m8: number = m[8];
@@ -294,11 +294,11 @@ export class PlanetLightingCache {
           const sny: number = m3 * rnxL + m4 * rnyL + m5 * rnzL;
           const snz: number = m6 * rnxL + m7 * rnyL + m8 * rnzL;
 
-          // Continuous cubic ramp: outer intact crust stays 94% smooth (zero blocky shadow flicker!),
-          // carved 3D craters transition smoothly up to 72% crisp voxel-face normals
+          // Continuous cubic ramp: outer crust retains 0.20 crisp 3D voxel bevel without binary flicker,
+          // carved 3D craters transition smoothly up to 80% crisp voxel-face normals
           const rawDepth: number = Math.max(0, Math.min(1, (PLANET_VOXEL_RADIUS - 0.8 - distC) / 3.0));
           const craterDepth: number = rawDepth * rawDepth * (3 - 2 * rawDepth);
-          const faceWeight: number = 0.06 + craterDepth * 0.66;
+          const faceWeight: number = 0.20 + craterDepth * 0.60;
           const smoothWeight: number = 1 - faceWeight;
 
           const fnx: number = m0 * nxLocal + m1 * nyLocal + m2 * nzLocal;
@@ -314,9 +314,9 @@ export class PlanetLightingCache {
           let ndl: number = wnx * lx + wny * ly + wnz * lz;
           if (ndl < 0) ndl = 0;
 
-          // Smooth depth-only AO (zero ray-step popping!)
-          const cavityAO: number = craterDepth * Math.min(0.30, (PLANET_VOXEL_RADIUS - distC) * 0.016);
-          const shade: number = 0.42 + ndl * 0.68;
+          // Smooth depth-only AO (zero ray-step popping!) with rich crater occlusion
+          const cavityAO: number = craterDepth * Math.min(0.44, (PLANET_VOXEL_RADIUS - distC) * 0.026);
+          const shade: number = 0.24 + ndl * 0.90;
 
           const selfLitCore: boolean = isCoreMaterial(hitMat);
           const selfLitMantle: boolean = isMantleMaterial(hitMat);
@@ -334,15 +334,15 @@ export class PlanetLightingCache {
             g *= glow * 0.96;
             b *= glow * 0.90;
           } else {
-            const shadowMix: number = Math.min(0.54, (1 - Math.min(1, shade)) * 0.68 + cavityAO * 0.72);
+            const shadowMix: number = Math.min(0.78, (1 - Math.min(1, shade)) * 0.84 + cavityAO * 0.76);
             r = r * (1 - shadowMix) + scorch.r * shadowMix;
             g = g * (1 - shadowMix) + scorch.g * shadowMix;
             b = b * (1 - shadowMix) + scorch.b * shadowMix;
 
-            if (ndl > 0.62) {
+            if (ndl > 0.58) {
               const isWater: boolean = hitMat === MAT_OCEAN && !isLavaBiome;
-              const specPower: number = selfLitGem ? 0.92 : (hitMat === MAT_ICE_CAP ? 0.80 : (isWater ? 0.62 : 0.34));
-              const hi: number = Math.min(0.56, (ndl - 0.62) * specPower);
+              const specPower: number = selfLitGem ? 0.95 : (hitMat === MAT_ICE_CAP ? 0.85 : (isWater ? 0.66 : 0.38));
+              const hi: number = Math.min(0.62, (ndl - 0.58) * specPower);
               r += (255 - r) * hi;
               g += (248 - g) * hi;
               b += (226 - b) * hi;
@@ -358,18 +358,18 @@ export class PlanetLightingCache {
             }
           }
 
-          if (craterDepth > 0.05 && !selfLitCore && distC < 18.5) {
-            const innerHeat: number = (18.5 - distC) / 18.5;
-            r += innerHeat * 42;
-            g += innerHeat * 16;
+          if (craterDepth > 0.05 && !selfLitCore && distC < 19.5) {
+            const innerHeat: number = (19.5 - distC) / 19.5;
+            r += innerHeat * 46;
+            g += innerHeat * 18;
           }
 
           // Dual-tone Atmospheric Fresnel Limb on outer silhouette edge
-          if (wnz < 0.48 && craterDepth < 0.25) {
-            const tRim: number = (0.48 - wnz) / 0.48;
+          if (wnz < 0.50 && craterDepth < 0.25) {
+            const tRim: number = (0.50 - wnz) / 0.50;
             const rimBase: number = tRim * tRim * (1 - craterDepth * 4);
             if (ndl > 0.22) {
-              const rimLit: number = rimBase * Math.min(0.58, 0.34 + ndl * 0.34);
+              const rimLit: number = rimBase * Math.min(0.64, 0.38 + ndl * 0.36);
               const lr: number = gemAR * 0.72 + 255 * 0.28;
               const lg: number = gemAG * 0.72 + 248 * 0.28;
               const lb: number = gemAB * 0.72 + 232 * 0.28;
@@ -377,7 +377,7 @@ export class PlanetLightingCache {
               g += (lg - g) * rimLit;
               b += (lb - b) * rimLit;
             } else {
-              const rimNight: number = rimBase * 0.26;
+              const rimNight: number = rimBase * 0.30;
               r += (88 - r) * rimNight;
               g += (118 - g) * rimNight;
               b += (186 - b) * rimNight;
@@ -417,7 +417,7 @@ export class PlanetLightingCache {
     mainCtx.drawImage(this.frameCanvas.getSource(), dx, dy, ds, ds);
 
     // Lightweight 1-call hit-flash / instability glow overlay (avoids full re-raycast!)
-    const flashMix: number = hitFlashAlpha > 0.01 ? Math.min(0.28, hitFlashAlpha * 0.28) : 0;
+    const flashMix: number = hitFlashAlpha > 0.01 ? Math.min(0.10, hitFlashAlpha * 0.10) : 0;
     const instabPulse: number = instabilityRatio > 0.01
       ? instabilityRatio * (0.30 + 0.22 * Math.sin(pulseTime * 28))
       : 0;

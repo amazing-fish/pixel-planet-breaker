@@ -70,7 +70,7 @@ export struct GalaxyAtlasModal {
           .borderRadius(8)
           .backgroundColor(p.index === this.currentPlanetIndex ? '#2A2252' : '#1A1533')
           .onClick(() => {
-            if (p.index <= this.highestPlanetCleared + 1) {
+            if (p.index <= this.highestPlanetCleared + 1 || this.getSavedPct(p.index) > 0) {
               this.onSelectPlanet(p.index);
               this.onClose();
             }

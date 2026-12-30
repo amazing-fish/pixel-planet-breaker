@@ -90,11 +90,11 @@ export struct UpgradeDrawer {
           if (this.activeTab === 0) {
             ForEach(this.visibleWeapons(), (item: HudWeaponItem) => {
               this.WeaponRow(item)
-            }, (item: HudWeaponItem) => `${item.id}_${item.unlocked ? 1 : 0}_${item.equipped ? 1 : 0}_${item.prereqMet ? 1 : 0}_${item.canAfford ? 1 : 0}`)
+            }, (item: HudWeaponItem) => `${item.id}_${item.unlocked ? 1 : 0}_${item.equipped ? 1 : 0}_${item.prereqMet ? 1 : 0}_${item.canAfford ? 1 : 0}_${item.prereqLabel}_${Math.round(item.gcdSec * 100)}`)
           } else if (this.activeTab === 1) {
             ForEach(this.visibleFacilities(), (item: HudFacilityItem) => {
               this.FacilityRow(item)
-            }, (item: HudFacilityItem) => `${item.id}_${item.level}_${item.unlocked ? 1 : 0}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}_${item.visualCount}`)
+            }, (item: HudFacilityItem) => `${item.id}_${item.level}_${item.unlocked ? 1 : 0}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}_${item.visualCount}_${item.milestoneTier}_${item.prereqLabel}_${Math.round(item.dps * 10)}`)
           } else if (this.activeTab === 2) {
             if (this.visibleUpgrades('firepower').length > 0) {
               Text('火力与弹道')
@@ -104,7 +104,7 @@ export struct UpgradeDrawer {
                 .width('100%')
               ForEach(this.visibleUpgrades('firepower'), (item: HudUpgradeItem) => {
                 this.UpgradeRow(item)
-              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}`)
+              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.maxLevel}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}_${item.buy10Count}_${item.prereqLabel}_${item.valueLabel}`)
             }
             if (this.visibleUpgrades('burst').length > 0) {
               Text('暴击与超载')
@@ -115,7 +115,7 @@ export struct UpgradeDrawer {
                 .margin({ top: 4 })
               ForEach(this.visibleUpgrades('burst'), (item: HudUpgradeItem) => {
                 this.UpgradeRow(item)
-              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}`)
+              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.maxLevel}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}_${item.buy10Count}_${item.prereqLabel}_${item.valueLabel}`)
             }
             if (this.visibleUpgrades('mining').length > 0) {
               Text('采矿与精炼')
@@ -126,7 +126,7 @@ export struct UpgradeDrawer {
                 .margin({ top: 4 })
               ForEach(this.visibleUpgrades('mining'), (item: HudUpgradeItem) => {
                 this.UpgradeRow(item)
-              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}`)
+              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.maxLevel}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}_${item.buy10Count}_${item.prereqLabel}_${item.valueLabel}`)
             }
           } else {
             this.PrestigePanel()
@@ -445,11 +445,11 @@ export struct UpgradeDrawer {
   PrestigePanel() {
     Column({ space: 10 }) {
       Column({ space: 6 }) {
-        Text(`星核献祭 · 预计 +${BigNum.formatNumber(this.hud.prestigePending, 0)} ✦星尘`)
+        Text(`星核献祭 · 预计 +${BigNum.formatSig(this.hud.prestigePending, 4)} ✦星尘`)
           .fontSize(14)
           .fontWeight(FontWeight.Bold)
           .fontColor('#E5C5FF')
-        Text(`本轮累计金币 ${BigNum.formatNumber(this.hud.runGoldEarned)} · 已转生 ${this.hud.prestigeCount} 次`)
+        Text(`本轮累计金币 ${BigNum.formatSig(this.hud.runGoldEarned, 4)} · 已转生 ${this.hud.prestigeCount} 次`)
           .fontSize(11)
           .fontColor('#A8A4CC')
         Button(this.hud.prestigePending > 0 ? '执行星核献祭' : '需累计 ≥ 100K 金币')
@@ -489,6 +489,7 @@ export struct UpgradeDrawer {
             .fontSize(12)
             .fontColor(tech.canAfford ? '#0E0B1E' : '#9C97BD')
             .backgroundColor(tech.canAfford ? '#D49BFF' : '#252042')
+            .enabled(tech.canAfford)
             .borderRadius(8)
             .onClick(() => {
               this.onBuyPrestigeTech(tech.id);
@@ -498,7 +499,7 @@ export struct UpgradeDrawer {
         .padding(10)
         .borderRadius(10)
         .backgroundColor('#1E1938')
-      }, (tech: HudPrestigeTechItem) => `${tech.id}_${tech.level}_${tech.canAfford ? 1 : 0}`)
+      }, (tech: HudPrestigeTechItem) => `${tech.id}_${tech.level}_${tech.canAfford ? 1 : 0}_${tech.costNext}`)
     }
     .width('100%')
   }

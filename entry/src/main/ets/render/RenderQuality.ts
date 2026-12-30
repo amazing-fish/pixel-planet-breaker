@@ -11,7 +11,7 @@ export interface RenderQualityProfile {
 
 const HIGH_PROFILE: RenderQualityProfile = {
   tier: 'high',
-  planetRenderSize: 84,
+  planetRenderSize: 96,
   dysonSegments: 18,
   maxBrightStars: 24,
   particleScale: 1.0,
@@ -20,7 +20,7 @@ const HIGH_PROFILE: RenderQualityProfile = {
 
 const BALANCED_PROFILE: RenderQualityProfile = {
   tier: 'balanced',
-  planetRenderSize: 72,
+  planetRenderSize: 84,
   dysonSegments: 14,
   maxBrightStars: 16,
   particleScale: 0.72,
@@ -29,7 +29,7 @@ const BALANCED_PROFILE: RenderQualityProfile = {
 
 const PERFORMANCE_PROFILE: RenderQualityProfile = {
   tier: 'performance',
-  planetRenderSize: 60,
+  planetRenderSize: 68,
   dysonSegments: 10,
   maxBrightStars: 10,
   particleScale: 0.45,
@@ -82,7 +82,7 @@ export class AdaptiveQualityGovernor {
     const clampedMs: number = Math.max(4, Math.min(100, dtSec * 1000));
     this.emaMs = this.emaMs * 0.90 + clampedMs * 0.10;
 
-    if (this.emaMs > 23.0) {
+    if (this.emaMs > 25.0) {
       this.slowStreak += 1;
       this.fastStreak = 0;
       if (this.slowStreak >= 30) {
@@ -93,7 +93,7 @@ export class AdaptiveQualityGovernor {
           this.tier = 'performance';
         }
       }
-    } else if (this.emaMs < 13.5) {
+    } else if (this.emaMs < 14.0) {
       this.fastStreak += 1;
       this.slowStreak = 0;
       if (this.fastStreak >= 120) {
