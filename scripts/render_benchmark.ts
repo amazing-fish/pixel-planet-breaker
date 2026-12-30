@@ -132,7 +132,7 @@ function runSceneBenchmark(): void {
   engine.save.facilities.dyson_siphon = 25;
   engine.ammo.refillFull();
 
-  // Warm up 5 frames & seed heavy late-game VFX
+  // Warm up 1 frame & seed heavy late-game VFX
   for (let i = 0; i < 120; i++) {
     const ang = (i / 120) * Math.PI * 2;
     renderer.pool.spawnParticle(
@@ -187,7 +187,7 @@ function runSceneBenchmark(): void {
   const tSpin0 = performance.now();
   for (let i = 0; i < spinFrames; i++) {
     rcEngine.planet.applyTrackballDrag(6, 2, 120);
-    rcCache.renderLitRotatedPlanet(rcMainCtx, rcEngine.planet, 200, 200, 120, i * 0.025, 0, 0);
+    rcCache.renderLitRotatedPlanet(rcMainCtx, rcEngine.planet, 200, 200, 120, i * (1 / 60), 0, 0);
   }
   const raycastActiveMs = (performance.now() - tSpin0) / spinFrames;
 

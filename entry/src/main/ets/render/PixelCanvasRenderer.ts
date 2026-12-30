@@ -88,7 +88,15 @@ export class PixelCanvasRenderer {
   private cachedNebMainGrad: IGradient | null = null;
   private cachedNebAccentGrad: IGradient | null = null;
   private cachedHaloGrad: IGradient | null = null;
-  private lastBgKey: string = '';
+  private lastBgW: number = -1;
+  private lastBgH: number = -1;
+  private lastBgCx: number = -1;
+  private lastBgCy: number = -1;
+  private lastBgDrawR: number = -1;
+  private lastBgAccent: string = '';
+  private lastBgHaloInner: string = '';
+  private lastBgHaloOuter: string = '';
+  private lastBgOverdrive: boolean = false;
   private lastBgCtx: ICanvas2D | null = null;
 
   constructor(createOffscreenCanvas: OffscreenCanvasFactory) {
@@ -599,11 +607,21 @@ export class PixelCanvasRenderer {
     const accY: number = cy - drawR * 0.85;
     const accR: number = Math.max(w, h) * 0.36;
     const haloR: number = drawR * 1.34;
-    const bgKey: string = `${w}|${h}|${Math.round(cx)}|${Math.round(cy)}|${Math.round(drawR)}|${palette.bgAccent}|${palette.haloInner}|${overdrive ? 1 : 0}`;
+    const rCx: number = Math.round(cx);
+    const rCy: number = Math.round(cy);
+    const rDrawR: number = Math.round(drawR);
 
     if (
       ctx !== this.lastBgCtx ||
-      bgKey !== this.lastBgKey ||
+      w !== this.lastBgW ||
+      h !== this.lastBgH ||
+      rCx !== this.lastBgCx ||
+      rCy !== this.lastBgCy ||
+      rDrawR !== this.lastBgDrawR ||
+      palette.bgAccent !== this.lastBgAccent ||
+      palette.haloInner !== this.lastBgHaloInner ||
+      palette.haloOuter !== this.lastBgHaloOuter ||
+      overdrive !== this.lastBgOverdrive ||
       this.cachedBgGrad === null ||
       this.cachedNebMainGrad === null ||
       this.cachedNebAccentGrad === null ||
@@ -633,7 +651,15 @@ export class PixelCanvasRenderer {
       halo.addColorStop(1.0, palette.haloOuter);
       this.cachedHaloGrad = halo;
 
-      this.lastBgKey = bgKey;
+      this.lastBgW = w;
+      this.lastBgH = h;
+      this.lastBgCx = rCx;
+      this.lastBgCy = rCy;
+      this.lastBgDrawR = rDrawR;
+      this.lastBgAccent = palette.bgAccent;
+      this.lastBgHaloInner = palette.haloInner;
+      this.lastBgHaloOuter = palette.haloOuter;
+      this.lastBgOverdrive = overdrive;
       this.lastBgCtx = ctx;
     }
 

@@ -97,7 +97,7 @@ export class PlanetLightingCache {
         }
       }
       const elapsed: number = pulseTime - this.lastRaycastTime;
-      if ((maxRotDiff > 0.018 && elapsed >= 0.020) || (elapsed >= 0.032 && (maxRotDiff > 0.0025 || elapsed >= 0.14))) {
+      if ((maxRotDiff > 0.018 && elapsed >= 0.015) || (elapsed >= 0.032 && (maxRotDiff > 0.0025 || elapsed >= 0.14))) {
         needsRaycast = true;
       }
     }

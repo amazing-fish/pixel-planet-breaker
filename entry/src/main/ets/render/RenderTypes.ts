@@ -53,26 +53,41 @@ export interface IOffscreenCanvas {
 
 export type OffscreenCanvasFactory = (width: number, height: number) => IOffscreenCanvas;
 
-const RGB_CSS_CACHE_LIMIT: number = 1024;
-const RGB_CSS_CACHE: Map<number, string> = new Map<number, string>();
+const RGB_OPAQUE_CACHE_LIMIT: number = 512;
+const RGB_ALPHA_CACHE_LIMIT: number = 1024;
+const RGB_OPAQUE_CSS_CACHE: Map<number, string> = new Map<number, string>();
+const RGB_ALPHA_CSS_CACHE: Map<number, string> = new Map<number, string>();
 
 export function rgbToCss(rgb: number, alpha: number = 1): string {
   const cleanRgb: number = rgb & 0xffffff;
   const aByte: number = alpha >= 0.999 ? 255 : Math.max(0, Math.min(255, Math.round(alpha * 255)));
-  const key: number = aByte === 255 ? cleanRgb : (cleanRgb * 256 + aByte);
-  const cached: string | undefined = RGB_CSS_CACHE.get(key);
+  if (aByte === 255) {
+    const cached: string | undefined = RGB_OPAQUE_CSS_CACHE.get(cleanRgb);
+    if (cached !== undefined) {
+      return cached;
+    }
+    if (RGB_OPAQUE_CSS_CACHE.size >= RGB_OPAQUE_CACHE_LIMIT) {
+      RGB_OPAQUE_CSS_CACHE.clear();
+    }
+    const r: number = (cleanRgb >>> 16) & 0xff;
+    const g: number = (cleanRgb >>> 8) & 0xff;
+    const b: number = cleanRgb & 0xff;
+    const css: string = `rgb(${r},${g},${b})`;
+    RGB_OPAQUE_CSS_CACHE.set(cleanRgb, css);
+    return css;
+  }
+  const key: number = cleanRgb * 256 + aByte;
+  const cached: string | undefined = RGB_ALPHA_CSS_CACHE.get(key);
   if (cached !== undefined) {
     return cached;
   }
-  if (RGB_CSS_CACHE.size >= RGB_CSS_CACHE_LIMIT) {
-    RGB_CSS_CACHE.clear();
+  if (RGB_ALPHA_CSS_CACHE.size >= RGB_ALPHA_CACHE_LIMIT) {
+    RGB_ALPHA_CSS_CACHE.clear();
   }
   const r: number = (cleanRgb >>> 16) & 0xff;
   const g: number = (cleanRgb >>> 8) & 0xff;
   const b: number = cleanRgb & 0xff;
-  const css: string = aByte === 255
-    ? `rgb(${r},${g},${b})`
-    : `rgba(${r},${g},${b},${(aByte / 255).toFixed(3)})`;
-  RGB_CSS_CACHE.set(key, css);
+  const css: string = `rgba(${r},${g},${b},${(aByte / 255).toFixed(3)})`;
+  RGB_ALPHA_CSS_CACHE.set(key, css);
   return css;
 }

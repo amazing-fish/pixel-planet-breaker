@@ -19,6 +19,7 @@ interface MockStats {
 
 function makeMockCanvas(stats: MockStats): ICanvas2D {
   const noopGrad: IGradient = { addColorStop: () => {} };
+  let fontVal: string = '';
   return {
     fillStyle: '',
     strokeStyle: '',
@@ -26,7 +27,11 @@ function makeMockCanvas(stats: MockStats): ICanvas2D {
     globalAlpha: 1,
     globalCompositeOperation: 'source-over',
     imageSmoothingEnabled: false,
-    font: '',
+    get font(): string { return fontVal; },
+    set font(val: string) {
+      stats.fontSets += 1;
+      fontVal = val;
+    },
     textAlign: 'left',
     textBaseline: 'alphabetic',
     save: () => { stats.saveCalls += 1; },
@@ -97,11 +102,18 @@ describe('Render hot-path performance & caching regressions', () => {
     expect(barrel1).toBe(barrel2);
   });
 
-  it('returns exact CSS color strings from cached rgbToCss', () => {
+  it('returns exact CSS color strings from cached rgbToCss without opaque/alpha collisions', () => {
     expect(rgbToCss(0x6ef2d6)).toBe('rgb(110,242,214)');
     expect(rgbToCss(0x6ef2d6, 1)).toBe('rgb(110,242,214)');
     expect(rgbToCss(0xffe56e, 0.5)).toBe('rgba(255,229,110,0.502)');
     expect(rgbToCss(0x000000, 0)).toBe('rgba(0,0,0,0.000)');
+    // Regression: 0x006ef2 * 256 + 0xd6 === 0x6ef2d6 must not collide with opaque 0x6ef2d6
+    expect(rgbToCss(0x006ef2, 0xd6 / 255)).toBe('rgba(0,110,242,0.839)');
+    // Flood alpha cache beyond limit and verify opaque entry stays accurate
+    for (let i = 0; i < 1100; i++) {
+      rgbToCss(i, (i % 254) / 255);
+    }
+    expect(rgbToCss(0x6ef2d6, 1)).toBe('rgb(110,242,214)');
   });
 
   it('merges vertically contiguous same-width scanlines inside VoxelRenderer3D.drawModel', () => {
@@ -142,9 +154,11 @@ describe('Render hot-path performance & caching regressions', () => {
 
     expect(mainStats.linearGrads).toBe(1);
     expect(mainStats.radialGrads).toBe(3);
+    expect(mainStats.fontSets).toBeGreaterThanOrEqual(0);
+    expect(mainStats.fontSets).toBeLessThan(120);
   });
 
-  it('keeps PlanetLightingCache opaque and intact across rotated angles with bitwise bounds & cache hits', () => {
+  it('keeps PlanetLightingCache opaque, responsive at 60Hz drag, and safe on pulseTime rewind', () => {
     const mainStats = newStats();
     const offStats = newStats();
     const mainCtx = makeMockCanvas(mainStats);
@@ -161,7 +175,7 @@ describe('Render hot-path performance & caching regressions', () => {
 
     for (let step = 0; step < 3; step++) {
       engine.planet.applyTrackballDrag(28, 12, 120);
-      cache.renderLitRotatedPlanet(mainCtx, engine.planet, 200, 200, 120, step * 0.05, 0, 0);
+      cache.renderLitRotatedPlanet(mainCtx, engine.planet, 200, 200, 120, step * (1 / 60), 0, 0);
       expect(offStats.lastImage).not.toBeNull();
       let opaque = 0;
       const data = offStats.lastImage!.data;
@@ -170,10 +184,16 @@ describe('Render hot-path performance & caching regressions', () => {
       }
       expect(opaque).toBeGreaterThan(2000);
     }
+    // Every 60Hz (16.67ms) active drag frame must update instead of dropping to 30Hz
+    expect(offStats.putImageDataCalls).toBe(3);
 
     // Idle frame should reuse cached image
     const putsBefore = offStats.putImageDataCalls;
-    cache.renderLitRotatedPlanet(mainCtx, engine.planet, 200, 200, 120, 0.11, 0, 0);
+    cache.renderLitRotatedPlanet(mainCtx, engine.planet, 200, 200, 120, 0.04, 0, 0);
     expect(offStats.putImageDataCalls).toBe(putsBefore);
+
+    // Clock rewind (pulseTime < lastRaycastTime) must immediately refresh
+    cache.renderLitRotatedPlanet(mainCtx, engine.planet, 200, 200, 120, 0.0, 0, 0);
+    expect(offStats.putImageDataCalls).toBe(putsBefore + 1);
   });
 });

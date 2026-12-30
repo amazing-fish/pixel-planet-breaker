@@ -38,7 +38,7 @@ const WHITE_HOT: RgbColor = c(255, 248, 220);
 
 const HEX_RGB_CACHE: Map<string, RgbColor> = new Map<string, RgbColor>();
 const TURRET_BASE_CACHE: Map<number, VoxelBox[]> = new Map<number, VoxelBox[]>();
-const TURRET_BARREL_CACHE: Map<string, VoxelBox[]> = new Map<string, VoxelBox[]>();
+const TURRET_BARREL_CACHE: Map<number, VoxelBox[]> = new Map<number, VoxelBox[]>();
 
 function packColorKey(rgb: RgbColor): number {
   return ((rgb.r & 0xff) << 16) | ((rgb.g & 0xff) << 8) | (rgb.b & 0xff);
@@ -91,7 +91,7 @@ export function buildTurretBaseModel(accent: RgbColor): VoxelBox[] {
 
 // Barrel points along local +Z so mat3LookAt aligns it directly at 3D target!
 export function buildTurretBarrelModel(accent: RgbColor, weaponAccent: RgbColor): VoxelBox[] {
-  const key: string = `${packColorKey(accent)}_${packColorKey(weaponAccent)}`;
+  const key: number = packColorKey(accent) * 0x1000000 + packColorKey(weaponAccent);
   const cached: VoxelBox[] | undefined = TURRET_BARREL_CACHE.get(key);
   if (cached !== undefined) {
     return cached;
