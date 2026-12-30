@@ -52,7 +52,7 @@ jobs:
       group: 'gemini-review-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}'
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: 'Check GEMINI_API_KEY secret'
         id: check_secret
@@ -159,7 +159,7 @@ jobs:
         with:
           gemini_api_key: '${{ secrets.GEMINI_API_KEY }}'
           gemini_cli_version: '${{ vars.GEMINI_CLI_VERSION || ''latest'' }}'
-          gemini_model: '${{ vars.GEMINI_MODEL || ''gemini-4-hydrogen'' }}'
+          gemini_model: '${{ vars.GEMINI_MODEL || ''gemini-helium'' }}'
           gemini_debug: '${{ fromJSON(vars.GEMINI_DEBUG || vars.ACTIONS_STEP_DEBUG || false) }}'
           upload_artifacts: '${{ vars.UPLOAD_ARTIFACTS || ''false'' }}'
           workflow_name: 'gemini-review'
@@ -171,13 +171,24 @@ jobs:
               },
               "modelConfigs": {
                 "customAliases": {
+                  "gemini-helium": {
+                    "modelConfig": {
+                      "model": "gemini-helium",
+                      "generateContentConfig": {
+                        "thinkingConfig": {
+                          "includeThoughts": true,
+                          "thinkingLevel": "XHIGH"
+                        }
+                      }
+                    }
+                  },
                   "gemini-4-hydrogen": {
                     "modelConfig": {
                       "model": "gemini-4-hydrogen",
                       "generateContentConfig": {
                         "thinkingConfig": {
                           "includeThoughts": true,
-                          "thinkingLevel": "MEDIUM"
+                          "thinkingLevel": "XHIGH"
                         }
                       }
                     }
