@@ -888,13 +888,24 @@ function stepBoot(): void {
   updateBootUi(100, '进入星域...');
   if (elBootLoader) {
     elBootLoader.classList.add('hidden');
+    let fallbackTimer = 0;
+    const onTransitionEnd = (ev: TransitionEvent): void => {
+      if (ev.target === elBootLoader && ev.propertyName === 'opacity') {
+        removeLoader();
+      }
+    };
     const removeLoader = (): void => {
+      elBootLoader.removeEventListener('transitionend', onTransitionEnd);
+      if (fallbackTimer !== 0) {
+        window.clearTimeout(fallbackTimer);
+        fallbackTimer = 0;
+      }
       if (elBootLoader.parentElement) {
         elBootLoader.remove();
       }
     };
-    elBootLoader.addEventListener('transitionend', removeLoader, { once: true });
-    window.setTimeout(removeLoader, 400);
+    elBootLoader.addEventListener('transitionend', onTransitionEnd);
+    fallbackTimer = window.setTimeout(removeLoader, 450);
   }
   lastFrameMs = performance.now();
   requestAnimationFrame(loop);

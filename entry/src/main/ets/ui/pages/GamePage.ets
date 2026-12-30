@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FacilityId } from '../../core/config/FacilitiesConfig';
 import { PrestigeTechId, UpgradeId } from '../../core/config/UpgradesConfig';
 import { WeaponId } from '../../core/config/WeaponsConfig';
@@ -83,7 +84,7 @@ struct GamePage {
       this.unsubHud();
       this.unsubHud = null;
     }
-    if (this.engine !== null) {
+    if (this.engine !== null && !this.isLoading) {
       this.engine.triggerSave();
     }
     this.audioHaptics.release().catch(() => {});
@@ -109,6 +110,23 @@ struct GamePage {
     }
   }
 
+  private cleanupPartialInit(): void {
+    if (this.detachEvents !== null) {
+      this.detachEvents();
+      this.detachEvents = null;
+    }
+    if (this.unsubHud !== null) {
+      this.unsubHud();
+      this.unsubHud = null;
+    }
+    if (this.frameLoop !== null) {
+      this.frameLoop.stop();
+      this.frameLoop = null;
+    }
+    this.engine = null;
+    this.renderer = null;
+  }
+
   private async initPlatformAsync(): Promise<void> {
     try {
       // Yield immediately so ArkUI paints the animated loading screen on Frame 1
@@ -118,100 +136,126 @@ struct GamePage {
       }
 
       let loaded: GameSaveData | null = null;
+      let storageReadFailed: boolean = false;
       this.loadProgress = 18;
-      this.loadStage = '初始化本地存档与音频...';
+      this.loadStage = '初始化本地存档...';
       try {
         const context = getContext(this) as common.UIAbilityContext;
         await this.storage.init(context);
-        this.audioHaptics.init().catch(() => {});
         if (this.disposed) {
           return;
         }
         this.loadProgress = 34;
         this.loadStage = '读取星域探索记录...';
         loaded = await this.storage.load();
-      } catch (_storageErr) {
+      } catch (storageErr) {
+        storageReadFailed = true;
         loaded = null;
+        hilog.error(0x0000, 'GamePage', 'Storage init/load failed, keeping existing data safe: %{public}s', JSON.stringify(storageErr));
       }
       if (this.disposed) {
         return;
+      }
+
+      // Initialize audio separately so a synchronous audio error never skips loading saves
+      try {
+        this.audioHaptics.init().catch(() => {});
+      } catch (audioErr) {
+        hilog.warn(0x0000, 'GamePage', 'Audio init skipped: %{public}s', JSON.stringify(audioErr));
       }
 
       const engine: GameEngine = new GameEngine(loaded ?? undefined, 987654321, true);
-    const renderer: PixelCanvasRenderer = new PixelCanvasRenderer(createArkOffscreenCanvas, 'balanced');
-    this.engine = engine;
-    this.renderer = renderer;
+      const renderer: PixelCanvasRenderer = new PixelCanvasRenderer(createArkOffscreenCanvas, 'balanced');
 
-    // Chunked non-blocking 3D voxel planet build updating the progress bar each slice batch
-    while (!engine.planet.isGenerationComplete()) {
-      const progress: number = engine.stepInitialPlanetLoad(6);
-      this.loadProgress = 38 + Math.round(progress * 54);
-      this.loadStage = `构建 3D 体素星球... ${Math.round(progress * 100)}%`;
-      await yieldUiFrame(0);
+      // Chunked non-blocking 3D voxel planet build updating the progress bar each slice batch
+      while (!engine.planet.isGenerationComplete()) {
+        const progress: number = engine.stepInitialPlanetLoad(6);
+        this.loadProgress = 38 + Math.round(progress * 54);
+        this.loadStage = `构建 3D 体素星球... ${Math.round(progress * 100)}%`;
+        await yieldUiFrame(0);
+        if (this.disposed) {
+          return;
+        }
+      }
+
+      if (loaded !== null) {
+        const offline: OfflineCalcResult = engine.applyOfflineCalculation(Date.now());
+        if (offline.tampered || offline.goldEarned > 0) {
+          this.offlineCappedSec = offline.cappedSec;
+          this.offlineGold = offline.goldEarned;
+          this.offlinePlanets = offline.planetsAdvanced;
+          this.offlineTampered = offline.tampered;
+          this.showOfflineModal = true;
+        }
+      }
+
+      this.audioHaptics.setSfxEnabled(engine.save.settings.sfxEnabled);
+      this.audioHaptics.setHapticsEnabled(engine.save.settings.hapticsEnabled);
+
+      // Avoid overwriting persisted user data if initial storage read failed transiently
+      if (!storageReadFailed) {
+        engine.setSaveCallback((data) => {
+          this.storage.save(data).catch(() => {});
+        });
+      }
+
+      this.detachEvents = renderer.attachEngineEvents(engine);
+      engine.bus.audioCue.on((p) => {
+        this.audioHaptics.playCue(p.cue, p.gain);
+      });
+      engine.bus.hapticCue.on((p) => {
+        this.audioHaptics.triggerHaptic(p.tier);
+      });
+
+      // Strict ArkUI state isolation: ONLY update @State from 150ms throttled snapshot
+      this.unsubHud = engine.onHudUpdate((snap: HudSnapshot) => {
+        this.hud = snap;
+      });
+
+      if (this.pendingViewportW > 20 && this.pendingViewportH > 20) {
+        const minDim: number = Math.min(this.pendingViewportW, this.pendingViewportH);
+        const drawRadius: number = Math.max(76, Math.min(168, minDim * 0.30));
+        engine.setViewport({
+          width: this.pendingViewportW,
+          height: this.pendingViewportH,
+          planetCx: this.pendingViewportW * 0.5,
+          planetCy: this.pendingViewportH * 0.5,
+          planetDrawRadius: drawRadius,
+          goldAnchorX: 60,
+          goldAnchorY: 20
+        });
+      }
+
+      this.hud = engine.buildHudSnapshot();
+      this.loadProgress = 100;
+      this.loadStage = '进入星域...';
+      await yieldUiFrame(16);
       if (this.disposed) {
+        this.cleanupPartialInit();
         return;
       }
-    }
 
-    if (loaded !== null) {
-      const offline: OfflineCalcResult = engine.applyOfflineCalculation(Date.now());
-      if (offline.tampered || offline.goldEarned > 0) {
-        this.offlineCappedSec = offline.cappedSec;
-        this.offlineGold = offline.goldEarned;
-        this.offlinePlanets = offline.planetsAdvanced;
-        this.offlineTampered = offline.tampered;
-        this.showOfflineModal = true;
-      }
-    }
+      // Expose engine & renderer only once completely initialized
+      this.engine = engine;
+      this.renderer = renderer;
+      this.isLoading = false;
+      this.stopLoaderAnimation();
 
-    this.audioHaptics.setSfxEnabled(engine.save.settings.sfxEnabled);
-    this.audioHaptics.setHapticsEnabled(engine.save.settings.hapticsEnabled);
-
-    engine.setSaveCallback((data) => {
-      this.storage.save(data).catch(() => {});
-    });
-
-    this.detachEvents = renderer.attachEngineEvents(engine);
-    engine.bus.audioCue.on((p) => {
-      this.audioHaptics.playCue(p.cue, p.gain);
-    });
-    engine.bus.hapticCue.on((p) => {
-      this.audioHaptics.triggerHaptic(p.tier);
-    });
-
-    // Strict ArkUI state isolation: ONLY update @State from 150ms throttled snapshot
-    this.unsubHud = engine.onHudUpdate((snap: HudSnapshot) => {
-      this.hud = snap;
-    });
-
-    if (this.pendingViewportW > 20 && this.pendingViewportH > 20) {
-      this.updateCanvasViewport(this.pendingViewportW, this.pendingViewportH);
-    }
-
-    this.hud = engine.buildHudSnapshot();
-    this.loadProgress = 100;
-    this.loadStage = '进入星域...';
-    await yieldUiFrame(16);
-    if (this.disposed) {
-      return;
-    }
-
-    this.isLoading = false;
-    this.stopLoaderAnimation();
-
-    this.frameLoop = new FrameLoopAdapter((dtSec: number) => {
-      if (this.engine === null || this.renderer === null) {
-        return;
-      }
-      if (!this.renderer.vfx.consumeHitstop(dtSec)) {
-        this.engine.stepFrame(dtSec);
-      }
-      this.renderer.renderFrame(this.wrappedCanvas, this.engine, dtSec);
-    });
+      this.frameLoop = new FrameLoopAdapter((dtSec: number) => {
+        if (this.engine === null || this.renderer === null) {
+          return;
+        }
+        if (!this.renderer.vfx.consumeHitstop(dtSec)) {
+          this.engine.stepFrame(dtSec);
+        }
+        this.renderer.renderFrame(this.wrappedCanvas, this.engine, dtSec);
+      });
       if (this.appInForeground) {
         this.frameLoop.start();
       }
-    } catch (_err) {
+    } catch (err) {
+      hilog.error(0x0000, 'GamePage', 'initPlatformAsync failed: %{public}s', JSON.stringify(err));
+      this.cleanupPartialInit();
       this.stopLoaderAnimation();
       this.loadStage = '启动遇到异常，请重新打开应用';
     }
@@ -231,7 +275,7 @@ struct GamePage {
   }
 
   private onLifecycleChange(): void {
-    if (this.engine === null) {
+    if (this.engine === null || this.isLoading) {
       return;
     }
     if (this.appInForeground) {
