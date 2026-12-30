@@ -543,41 +543,94 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
       }
     }
 
-    // 3b. Deterministic <1e-4 grazing-boundary regression: isolated voxel adjacent to empty brick exit (exact 45 deg diagonal)
-    const grazeBody = new PlanetPixelBody(body.config);
-    grazeBody.materialGrid.fill(0);
-    grazeBody.hpGrid.fill(0);
-    grazeBody.maxHpGrid.fill(0);
-    // Place single high-contrast solid voxel right past brick x=32 boundary (brick 8..11) at (32, 31, 32)
-    // and another inside BOUND_R (r = 27.5) right next to outer empty brick y=60..63 at (32, 59, 32)
-    const grazeIdx = (32 << 12) | (31 << 6) | 32;
-    const outerIdx = (32 << 12) | (59 << 6) | 32;
-    grazeBody.materialGrid[grazeIdx] = 9;
-    grazeBody.hpGrid[grazeIdx] = 10;
-    grazeBody.maxHpGrid[grazeIdx] = 10;
-    grazeBody.materialGrid[outerIdx] = 9;
-    grazeBody.hpGrid[outerIdx] = 10;
-    grazeBody.maxHpGrid[outerIdx] = 10;
-    // Also place a 1-voxel cluster inside y=31,32 grazing plane along diagonal
-    const grazeIdx2 = (32 << 12) | (32 << 6) | 32;
-    grazeBody.materialGrid[grazeIdx2] = 4;
-    grazeBody.hpGrid[grazeIdx2] = 10;
-    grazeBody.maxHpGrid[grazeIdx2] = 10;
-    // Exercise rebuildBrickOccupancy() from zeroed state
-    grazeBody.brickOccupancy.fill(0);
-    grazeBody.rebuildBrickOccupancy();
-    expect(grazeBody.brickOccupancy[((32 >>> 2) << 8) | ((31 >>> 2) << 4) | (32 >>> 2)]).toBe(1);
-    expect(grazeBody.brickOccupancy[((32 >>> 2) << 8) | ((32 >>> 2) << 4) | (32 >>> 2)]).toBe(1);
-    expect(grazeBody.brickOccupancy[((32 >>> 2) << 8) | ((59 >>> 2) << 4) | (32 >>> 2)]).toBe(1);
-    const grazeBricks = new Uint8Array(grazeBody.brickOccupancy);
-    // Test near-45-degree grazing angles shifted by 2e-5 radians
-    for (const yaw of [Math.PI * 0.25, Math.PI * 0.25 + 2e-5, Math.PI * 0.25 - 2e-5, -Math.PI * 0.25 + 1e-5]) {
-      grazeBody.qx = 0;
-      grazeBody.qy = Math.sin(yaw * 0.5);
-      grazeBody.qz = 0;
-      grazeBody.qw = Math.cos(yaw * 0.5);
+    // 3b. Deterministic <1e-4 grazing-boundary regression:
+    // Analytically solve 3D quaternions so pixel (72, 80) at 128x128 exits an empty 4x4x4 brick
+    // within < 4e-5 voxels of an adjacent voxel boundary (where a +1e-4 forward bias crosses the boundary!).
+    const grazeCases: Array<{
+      name: string;
+      voxel: [number, number, number];
+      exitPoint: [number, number, number];
+      axis: 'x' | 'y';
+      boundaryVal: number;
+    }> = [
+      {
+        name: 'interior x=32 brick exit grazing y=32 into (32, 31, 52)',
+        voxel: [32, 31, 52],
+        exitPoint: [32, 31.99997, 52.5],
+        axis: 'x',
+        boundaryVal: 32
+      },
+      {
+        name: 'outer empty brick y=60..63 exit grazing x=32 into (31, 59, 32)',
+        voxel: [31, 59, 32],
+        exitPoint: [31.999995, 60.0, 32.5],
+        axis: 'y',
+        boundaryVal: 32
+      }
+    ];
+    const gBoundR = 29 + 0.9;
+    const gInvScale = gBoundR / 64;
+    const gPx = 72;
+    const gPy = 80;
+    const gSx = (gPx - 63.5) * gInvScale;
+    const gSy = (gPy - 63.5) * gInvScale;
+
+    for (const gc of grazeCases) {
+      const grazeBody = new PlanetPixelBody(body.config);
+      grazeBody.materialGrid.fill(0);
+      grazeBody.hpGrid.fill(0);
+      grazeBody.maxHpGrid.fill(0);
+      const [vx, vy, vz] = gc.voxel;
+      const vIdx = (vz << 12) | (vy << 6) | vx;
+      grazeBody.materialGrid[vIdx] = 9; // MAT_CORE_A
+      grazeBody.hpGrid[vIdx] = 10;
+      grazeBody.maxHpGrid[vIdx] = 10;
+
+      // Exercise rebuildBrickOccupancy() from zeroed state
+      grazeBody.brickOccupancy.fill(0);
+      grazeBody.rebuildBrickOccupancy();
+      expect(grazeBody.brickOccupancy[((vz >>> 2) << 8) | ((vy >>> 2) << 4) | (vx >>> 2)]).toBe(1);
+      const grazeBricks = new Uint8Array(grazeBody.brickOccupancy);
+
+      // Compute quaternion rotating local exit-point direction onto world ray (gSx, gSy, gSz)
+      const rx = gc.exitPoint[0] - 32;
+      const ry = gc.exitPoint[1] - 32;
+      const rz = gc.exitPoint[2] - 32;
+      const normP = Math.sqrt(rx * rx + ry * ry + rz * rz);
+      const gSz = Math.sqrt(normP * normP - gSx * gSx - gSy * gSy);
+      const ux = rx / normP, uy = ry / normP, uz = rz / normP;
+      const vwx = gSx / normP, vwy = gSy / normP, vwz = gSz / normP;
+      const cx = uy * vwz - uz * vwy;
+      const cy = uz * vwx - ux * vwz;
+      const cz = ux * vwy - uy * vwx;
+      const dot = ux * vwx + uy * vwy + uz * vwz;
+      const qLen = Math.sqrt(cx * cx + cy * cy + cz * cz + (1 + dot) * (1 + dot));
+      grazeBody.qx = cx / qLen;
+      grazeBody.qy = cy / qLen;
+      grazeBody.qz = cz / qLen;
+      grazeBody.qw = (1 + dot) / qLen;
       grazeBody.updateRotationMatrix();
       grazeBody.dirtyVersion += 1;
+
+      // Confirm mathematically that this exact pixel ray grazes within < 1e-4 and +1e-4 crosses the boundary
+      const m = grazeBody.rotMat;
+      const rdx = -m[6], rdy = -m[7];
+      const szStart = Math.sqrt(gBoundR * gBoundR - gSx * gSx - gSy * gSy);
+      const ox = m[0] * gSx + m[3] * gSy + m[6] * szStart + 32;
+      const oy = m[1] * gSx + m[4] * gSy + m[7] * szStart + 32;
+      if (gc.axis === 'x') {
+        const tExit = (gc.exitPoint[0] - ox) / rdx;
+        const yAt = oy + rdy * tExit;
+        expect(yAt).toBeLessThan(gc.boundaryVal);
+        expect(gc.boundaryVal - yAt).toBeLessThan(1e-4);
+        expect(yAt + rdy * 1e-4).toBeGreaterThan(gc.boundaryVal);
+      } else {
+        const tExit = (gc.exitPoint[1] - oy) / rdy;
+        const xAt = ox + rdx * tExit;
+        expect(xAt).toBeLessThan(gc.boundaryVal);
+        expect(gc.boundaryVal - xAt).toBeLessThan(1e-4);
+        expect(xAt + rdx * 1e-4).toBeGreaterThan(gc.boundaryVal);
+      }
 
       grazeBody.brickOccupancy.set(grazeBricks);
       cacheSkip.renderLitRotatedPlanet(mockSkip.mainCtx, grazeBody, 200, 200, 120, 0.5, 0, 0);
@@ -587,11 +640,10 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
       grazeBody.dirtyVersion += 1;
       cacheBrute.renderLitRotatedPlanet(mockBrute.mainCtx, grazeBody, 200, 200, 120, 0.5, 0, 0);
       const bruteSnap = mockBrute.getLastImage()!.data;
-      let opaqueCount = 0;
-      for (let i = 3; i < skipSnap.length; i += 4) {
-        if (skipSnap[i] === 255) opaqueCount += 1;
-      }
-      expect(opaqueCount).toBeGreaterThan(0);
+
+      const pxOff = (gPy * 128 + gPx) * 4;
+      expect(bruteSnap[pxOff + 3], `${gc.name}: brute-force ray must hit target voxel`).toBe(255);
+      expect(skipSnap[pxOff + 3], `${gc.name}: brick-skip ray must hit target voxel`).toBe(255);
       expect(skipSnap).toEqual(bruteSnap);
     }
 
