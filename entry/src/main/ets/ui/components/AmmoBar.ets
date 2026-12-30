@@ -32,7 +32,7 @@ export struct AmmoBar {
             .onClick(() => {
               this.onSelectWeapon(w.id);
             })
-        }, (w: HudWeaponItem) => w.id)
+        }, (w: HudWeaponItem) => `${w.id}_${w.unlocked ? 1 : 0}_${w.equipped ? 1 : 0}_${w.prereqMet ? 1 : 0}_${w.canAfford ? 1 : 0}`)
       }
       .width('100%')
 

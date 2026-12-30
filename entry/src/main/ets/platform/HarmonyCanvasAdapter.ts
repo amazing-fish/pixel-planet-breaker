@@ -1,3 +1,4 @@
+import { LengthMetricsUnit } from '@kit.ArkUI';
 import { ICanvas2D, IGradient, IImageData, IOffscreenCanvas, OffscreenCanvasFactory } from '../render/RenderTypes';
 
 class ArkGradientAdapter implements IGradient {
@@ -18,9 +19,20 @@ class ArkGradientAdapter implements IGradient {
 
 class ArkCanvas2DAdapter implements ICanvas2D {
   private ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+  private onMutate: (() => void) | null;
 
-  constructor(ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D) {
+  constructor(
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    onMutate: (() => void) | null = null
+  ) {
     this.ctx = ctx;
+    this.onMutate = onMutate;
+  }
+
+  private markDirty(): void {
+    if (this.onMutate !== null) {
+      this.onMutate();
+    }
   }
 
   get fillStyle(): string | IGradient {
@@ -63,9 +75,17 @@ class ArkCanvas2DAdapter implements ICanvas2D {
   translate(x: number, y: number): void { this.ctx.translate(x, y); }
   rotate(angle: number): void { this.ctx.rotate(angle); }
   scale(x: number, y: number): void { this.ctx.scale(x, y); }
-  clearRect(x: number, y: number, w: number, h: number): void { this.ctx.clearRect(x, y, w, h); }
-  fillRect(x: number, y: number, w: number, h: number): void { this.ctx.fillRect(x, y, w, h); }
-  strokeRect(x: number, y: number, w: number, h: number): void { this.ctx.strokeRect(x, y, w, h); }
+  clearRect(x: number, y: number, w: number, h: number): void {
+    this.ctx.clearRect(x, y, w, h);
+    this.markDirty();
+  }
+  fillRect(x: number, y: number, w: number, h: number): void {
+    this.ctx.fillRect(x, y, w, h);
+    this.markDirty();
+  }
+  strokeRect(x: number, y: number, w: number, h: number): void {
+    this.ctx.strokeRect(x, y, w, h);
+  }
   beginPath(): void { this.ctx.beginPath(); }
   closePath(): void { this.ctx.closePath(); }
   moveTo(x: number, y: number): void { this.ctx.moveTo(x, y); }
@@ -76,8 +96,14 @@ class ArkCanvas2DAdapter implements ICanvas2D {
   ellipse(x: number, y: number, rx: number, ry: number, rotation: number, startAngle: number, endAngle: number): void {
     this.ctx.ellipse(x, y, rx, ry, rotation, startAngle, endAngle);
   }
-  fill(): void { this.ctx.fill(); }
-  stroke(): void { this.ctx.stroke(); }
+  fill(): void {
+    this.ctx.fill();
+    this.markDirty();
+  }
+  stroke(): void {
+    this.ctx.stroke();
+    this.markDirty();
+  }
   fillText(text: string, x: number, y: number): void { this.ctx.fillText(text, x, y); }
   createRadialGradient(x0: number, y0: number, r0: number, x1: number, y1: number, r1: number): IGradient {
     return new ArkGradientAdapter(this.ctx.createRadialGradient(x0, y0, r0, x1, y1, r1));
@@ -92,12 +118,14 @@ class ArkCanvas2DAdapter implements ICanvas2D {
     } else {
       this.ctx.drawImage(src, a, b, c, d);
     }
+    this.markDirty();
   }
   getImageData(sx: number, sy: number, sw: number, sh: number): IImageData {
     return this.ctx.getImageData(sx, sy, sw, sh) as IImageData;
   }
   putImageData(imagedata: IImageData, dx: number, dy: number): void {
     this.ctx.putImageData(imagedata as ImageData, dx, dy);
+    this.markDirty();
   }
 }
 
@@ -106,12 +134,18 @@ class ArkOffscreenCanvasAdapter implements IOffscreenCanvas {
   height: number;
   private canvas: OffscreenCanvas;
   private ctxAdapter: ArkCanvas2DAdapter;
+  private cachedBitmap: ImageBitmap | null = null;
+  private dirty: boolean = true;
 
   constructor(width: number, height: number) {
     this.width = width;
     this.height = height;
-    this.canvas = new OffscreenCanvas(width, height);
-    this.ctxAdapter = new ArkCanvas2DAdapter(this.canvas.getContext('2d'));
+    this.canvas = new OffscreenCanvas(width, height, LengthMetricsUnit.PX);
+    const offCtx: OffscreenCanvasRenderingContext2D = this.canvas.getContext('2d');
+    offCtx.imageSmoothingEnabled = false;
+    this.ctxAdapter = new ArkCanvas2DAdapter(offCtx, () => {
+      this.dirty = true;
+    });
   }
 
   getContext2D(): ICanvas2D {
@@ -119,7 +153,14 @@ class ArkOffscreenCanvasAdapter implements IOffscreenCanvas {
   }
 
   getSource(): Object {
-    return this.canvas.transferToImageBitmap();
+    if (this.dirty || this.cachedBitmap === null) {
+      if (this.cachedBitmap !== null) {
+        this.cachedBitmap.close();
+      }
+      this.cachedBitmap = this.canvas.transferToImageBitmap();
+      this.dirty = false;
+    }
+    return this.cachedBitmap;
   }
 }
 

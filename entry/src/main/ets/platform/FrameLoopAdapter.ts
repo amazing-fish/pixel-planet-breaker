@@ -26,7 +26,7 @@ export class FrameLoopAdapter {
     this.sync.setExpectedFrameRateRange({
       expected: 60,
       min: 30,
-      max: 120
+      max: 60
     });
     this.sync.on('frame', (frameInfo: displaySync.IntervalInfo) => {
       if (!this.running) {

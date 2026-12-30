@@ -75,7 +75,7 @@ export struct GalaxyAtlasModal {
               this.onClose();
             }
           })
-        }, (p: PlanetConfig) => p.id)
+        }, (p: PlanetConfig) => `${p.id}_${p.index === this.currentPlanetIndex ? 1 : 0}_${p.index <= this.highestPlanetCleared ? 1 : 0}_${Math.round(this.getSavedPct(p.index) * 10)}`)
       }
       .width('90%')
       .constraintSize({ maxWidth: 420 })

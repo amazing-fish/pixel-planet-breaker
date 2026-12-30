@@ -20,6 +20,9 @@ import {
 import { EventDirector } from '@core/simulation/EventDirector';
 import { GameEngine } from '@core/simulation/GameEngine';
 import { MAX_OFFLINE_SEC, OfflineCalculator } from '@core/simulation/OfflineCalculator';
+import { PlanetLightingCache } from '@render/PlanetLightingCache';
+import { ICanvas2D, IGradient, IImageData, IOffscreenCanvas } from '@render/RenderTypes';
+import { VfxController } from '@render/VfxController';
 
 describe('Core gameplay systems (v6.0)', () => {
   it('manages AmmoSystem capacity growth (5 + 1*cleared), regen (0.55 + 0.025/lv, cap 1.30/s), overdrive regen boost, and CDR-adjusted GCD', () => {
@@ -469,5 +472,101 @@ describe('Core gameplay systems (v6.0)', () => {
     for (let i = 0; i < 55; i++) engine.fixedUpdate(1 / 60);
     expect(engine.planet.remainingHp).toBeLessThan(hpStart);
     expect(engine.save.gold).toBeGreaterThan(goldStart);
+  });
+
+  it('keeps VfxController implicit Euler recoil spring unconditionally stable under severe low FPS', () => {
+    for (const dt of [0.1, 0.25]) {
+      const vfx = new VfxController();
+      vfx.addPlanetImpulse(140, -140);
+      for (let i = 0; i < 20; i++) {
+        vfx.update(dt);
+        expect(Math.abs(vfx.planetOffsetX)).toBeLessThanOrEqual(4.5);
+        expect(Math.abs(vfx.planetOffsetY)).toBeLessThanOrEqual(4.5);
+        expect(Number.isFinite(vfx.planetOffsetX)).toBe(true);
+        expect(Number.isFinite(vfx.planetOffsetY)).toBe(true);
+      }
+      expect(Math.abs(vfx.planetOffsetX)).toBeLessThan(0.05);
+      expect(Math.abs(vfx.planetOffsetY)).toBeLessThan(0.05);
+    }
+  });
+
+  it('renders opaque planet pixels via 5-arg drawImage and caches identical frames in PlanetLightingCache', () => {
+    let putCount = 0;
+    const drawArgCounts: number[] = [];
+    let lastImage: IImageData | null = null;
+    const noopGrad: IGradient = { addColorStop: () => {} };
+
+    const makeMockCtx = (): ICanvas2D => ({
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      imageSmoothingEnabled: false,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      rotate: () => {},
+      scale: () => {},
+      clearRect: () => {},
+      fillRect: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      arc: () => {},
+      ellipse: () => {},
+      fill: () => {},
+      stroke: () => {},
+      fillText: () => {},
+      createRadialGradient: () => noopGrad,
+      createLinearGradient: () => noopGrad,
+      drawImage: (...args: unknown[]) => {
+        drawArgCounts.push(args.length);
+      },
+      getImageData: (_sx: number, _sy: number, sw: number, sh: number): IImageData => ({
+        width: sw,
+        height: sh,
+        data: new Uint8ClampedArray(sw * sh * 4)
+      }),
+      putImageData: (imagedata: IImageData) => {
+        putCount += 1;
+        lastImage = imagedata;
+      }
+    });
+
+    const mockOffCtx = makeMockCtx();
+    const mockMainCtx = makeMockCtx();
+    const mockFactory = (width: number, height: number): IOffscreenCanvas => ({
+      width,
+      height,
+      getContext2D: () => mockOffCtx,
+      getSource: () => ({ tag: 'mock-bitmap' })
+    });
+
+    const cache = new PlanetLightingCache(mockFactory);
+    const engine = new GameEngine(undefined, 77);
+
+    // Frame 1: raycasts and blits via 5-arg drawImage
+    cache.renderLitRotatedPlanet(mockMainCtx, engine.planet, 200, 200, 120, 0.0, 0, 0);
+    expect(putCount).toBe(1);
+    expect(drawArgCounts).toEqual([5]);
+    expect(lastImage).not.toBeNull();
+    expect(lastImage!.width).toBe(104);
+    expect(lastImage!.height).toBe(104);
+    let opaqueCount = 0;
+    for (let i = 3; i < lastImage!.data.length; i += 4) {
+      if (lastImage!.data[i] === 255) opaqueCount += 1;
+    }
+    expect(opaqueCount).toBeGreaterThan(2000);
+
+    // Frame 2: identical state & tiny elapsed time -> cache hit (skips putImageData)
+    cache.renderLitRotatedPlanet(mockMainCtx, engine.planet, 200, 200, 120, 0.016, 0, 0);
+    expect(putCount).toBe(1);
+    expect(drawArgCounts).toEqual([5, 5]);
   });
 });

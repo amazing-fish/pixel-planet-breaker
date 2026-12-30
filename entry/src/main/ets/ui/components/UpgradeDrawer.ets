@@ -90,11 +90,11 @@ export struct UpgradeDrawer {
           if (this.activeTab === 0) {
             ForEach(this.visibleWeapons(), (item: HudWeaponItem) => {
               this.WeaponRow(item)
-            }, (item: HudWeaponItem) => item.id)
+            }, (item: HudWeaponItem) => `${item.id}_${item.unlocked ? 1 : 0}_${item.equipped ? 1 : 0}_${item.prereqMet ? 1 : 0}_${item.canAfford ? 1 : 0}`)
           } else if (this.activeTab === 1) {
             ForEach(this.visibleFacilities(), (item: HudFacilityItem) => {
               this.FacilityRow(item)
-            }, (item: HudFacilityItem) => item.id)
+            }, (item: HudFacilityItem) => `${item.id}_${item.level}_${item.unlocked ? 1 : 0}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}_${item.visualCount}`)
           } else if (this.activeTab === 2) {
             if (this.visibleUpgrades('firepower').length > 0) {
               Text('火力与弹道')
@@ -104,7 +104,7 @@ export struct UpgradeDrawer {
                 .width('100%')
               ForEach(this.visibleUpgrades('firepower'), (item: HudUpgradeItem) => {
                 this.UpgradeRow(item)
-              }, (item: HudUpgradeItem) => item.id)
+              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}`)
             }
             if (this.visibleUpgrades('burst').length > 0) {
               Text('暴击与超载')
@@ -115,7 +115,7 @@ export struct UpgradeDrawer {
                 .margin({ top: 4 })
               ForEach(this.visibleUpgrades('burst'), (item: HudUpgradeItem) => {
                 this.UpgradeRow(item)
-              }, (item: HudUpgradeItem) => item.id)
+              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}`)
             }
             if (this.visibleUpgrades('mining').length > 0) {
               Text('采矿与精炼')
@@ -126,7 +126,7 @@ export struct UpgradeDrawer {
                 .margin({ top: 4 })
               ForEach(this.visibleUpgrades('mining'), (item: HudUpgradeItem) => {
                 this.UpgradeRow(item)
-              }, (item: HudUpgradeItem) => item.id)
+              }, (item: HudUpgradeItem) => `${item.id}_${item.level}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}`)
             }
           } else {
             this.PrestigePanel()
@@ -264,27 +264,61 @@ export struct UpgradeDrawer {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
-        Button(item.unlocked ? `+1\n${BigNum.formatCost(item.costNext)}` : (!item.prereqMet ? '未解锁' : `解锁\n${BigNum.formatCost(item.costNext)}`))
-          .height(38)
-          .fontSize(11)
-          .fontColor(item.canAfford1 ? '#0E0B1E' : '#6A658A')
-          .backgroundColor(item.canAfford1 ? '#F6C453' : '#1A1530')
-          .enabled(item.canAfford1)
-          .borderRadius(8)
-          .onClick(() => {
-            this.onBuyFacility(item.id, 1);
-          })
+        Button({ type: ButtonType.Normal }) {
+          if (!item.unlocked && !item.prereqMet) {
+            Text('未解锁')
+              .fontSize(11)
+              .fontWeight(FontWeight.Medium)
+              .fontColor('#9C97BD')
+              .maxLines(1)
+          } else {
+            Column({ space: 1 }) {
+              Text(item.unlocked ? '+1' : '解锁')
+                .fontSize(10)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(item.canAfford1 ? '#0E0B1E' : '#9C97BD')
+                .maxLines(1)
+              Text(BigNum.formatCost(item.costNext))
+                .fontSize(10)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(item.canAfford1 ? '#0E0B1E' : '#8A84B0')
+                .maxLines(1)
+            }
+          }
+        }
+        .constraintSize({ minWidth: 56 })
+        .height(38)
+        .padding({ left: 8, right: 8 })
+        .backgroundColor(item.canAfford1 ? '#F6C453' : '#252042')
+        .enabled(item.canAfford1)
+        .borderRadius(8)
+        .onClick(() => {
+          this.onBuyFacility(item.id, 1);
+        })
 
-        Button(`+${item.buy10Count}\n${BigNum.formatCost(item.cost10)}`)
-          .height(38)
-          .fontSize(11)
-          .fontColor(item.canAfford10 ? '#0E0B1E' : '#6A658A')
-          .backgroundColor(item.canAfford10 ? '#6EF2D6' : '#1A1530')
-          .enabled(item.canAfford10)
-          .borderRadius(8)
-          .onClick(() => {
-            this.onBuyFacility(item.id, item.buy10Count);
-          })
+        Button({ type: ButtonType.Normal }) {
+          Column({ space: 1 }) {
+            Text(`+${item.buy10Count}`)
+              .fontSize(10)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(item.canAfford10 ? '#0E0B1E' : '#9C97BD')
+              .maxLines(1)
+            Text(BigNum.formatCost(item.cost10))
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(item.canAfford10 ? '#0E0B1E' : '#8A84B0')
+              .maxLines(1)
+          }
+        }
+        .constraintSize({ minWidth: 56 })
+        .height(38)
+        .padding({ left: 8, right: 8 })
+        .backgroundColor(item.canAfford10 ? '#6EF2D6' : '#252042')
+        .enabled(item.canAfford10)
+        .borderRadius(8)
+        .onClick(() => {
+          this.onBuyFacility(item.id, item.buy10Count);
+        })
       }
       .width('100%')
 
@@ -296,7 +330,7 @@ export struct UpgradeDrawer {
     .width('100%')
     .padding(10)
     .borderRadius(10)
-    .opacity(item.unlocked || item.prereqMet ? 1.0 : 0.72)
+    .opacity(item.unlocked || item.prereqMet ? 1.0 : 0.78)
     .backgroundColor('#1E1938')
   }
 
@@ -328,34 +362,82 @@ export struct UpgradeDrawer {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Button(item.maxLevel > 0 && item.level >= item.maxLevel ? 'MAX' : (!item.prereqMet && item.level === 0 ? '未解锁' : `+1\n${BigNum.formatCost(item.costNext)}`))
-        .height(36)
-        .fontSize(11)
-        .fontColor(item.canAfford1 ? '#0E0B1E' : '#6A658A')
-        .backgroundColor(item.canAfford1 ? '#F6C453' : '#1A1530')
-        .enabled(item.canAfford1)
-        .borderRadius(8)
-        .onClick(() => {
-          this.onBuyUpgrade(item.id, 1);
-        })
-
-      Button(item.buy10Count > 0 ? `+${item.buy10Count}\n${BigNum.formatCost(item.cost10)}` : 'MAX')
-        .height(36)
-        .fontSize(11)
-        .fontColor(item.canAfford10 ? '#0E0B1E' : '#6A658A')
-        .backgroundColor(item.canAfford10 ? '#6EF2D6' : '#1A1530')
-        .enabled(item.canAfford10)
-        .borderRadius(8)
-        .onClick(() => {
-          if (item.buy10Count > 0) {
-            this.onBuyUpgrade(item.id, item.buy10Count);
+      Button({ type: ButtonType.Normal }) {
+        if (item.maxLevel > 0 && item.level >= item.maxLevel) {
+          Text('MAX')
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#6EF2D6')
+            .maxLines(1)
+        } else if (!item.prereqMet && item.level === 0) {
+          Text('未解锁')
+            .fontSize(11)
+            .fontWeight(FontWeight.Medium)
+            .fontColor('#9C97BD')
+            .maxLines(1)
+        } else {
+          Column({ space: 1 }) {
+            Text('+1')
+              .fontSize(10)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(item.canAfford1 ? '#0E0B1E' : '#9C97BD')
+              .maxLines(1)
+            Text(BigNum.formatCost(item.costNext))
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(item.canAfford1 ? '#0E0B1E' : '#8A84B0')
+              .maxLines(1)
           }
-        })
+        }
+      }
+      .constraintSize({ minWidth: 56 })
+      .height(38)
+      .padding({ left: 8, right: 8 })
+      .backgroundColor(item.canAfford1 ? '#F6C453' : '#252042')
+      .enabled(item.canAfford1)
+      .borderRadius(8)
+      .onClick(() => {
+        this.onBuyUpgrade(item.id, 1);
+      })
+
+      Button({ type: ButtonType.Normal }) {
+        if (item.buy10Count > 0) {
+          Column({ space: 1 }) {
+            Text(`+${item.buy10Count}`)
+              .fontSize(10)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(item.canAfford10 ? '#0E0B1E' : '#9C97BD')
+              .maxLines(1)
+            Text(BigNum.formatCost(item.cost10))
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(item.canAfford10 ? '#0E0B1E' : '#8A84B0')
+              .maxLines(1)
+          }
+        } else {
+          Text('MAX')
+            .fontSize(11)
+            .fontWeight(FontWeight.Bold)
+            .fontColor('#6EF2D6')
+            .maxLines(1)
+        }
+      }
+      .constraintSize({ minWidth: 56 })
+      .height(38)
+      .padding({ left: 8, right: 8 })
+      .backgroundColor(item.canAfford10 ? '#6EF2D6' : '#252042')
+      .enabled(item.canAfford10)
+      .borderRadius(8)
+      .onClick(() => {
+        if (item.buy10Count > 0) {
+          this.onBuyUpgrade(item.id, item.buy10Count);
+        }
+      })
     }
     .width('100%')
     .padding(10)
     .borderRadius(10)
-    .opacity(item.prereqMet || item.level > 0 ? 1.0 : 0.72)
+    .opacity(item.prereqMet || item.level > 0 ? 1.0 : 0.78)
     .backgroundColor('#1E1938')
   }
 
@@ -375,8 +457,8 @@ export struct UpgradeDrawer {
           .height(38)
           .fontSize(13)
           .fontWeight(FontWeight.Bold)
-          .fontColor(this.hud.prestigePending > 0 ? '#0E0B1E' : '#78729C')
-          .backgroundColor(this.hud.prestigePending > 0 ? '#C975FF' : '#211A3B')
+          .fontColor(this.hud.prestigePending > 0 ? '#0E0B1E' : '#9C97BD')
+          .backgroundColor(this.hud.prestigePending > 0 ? '#C975FF' : '#252042')
           .borderRadius(8)
           .enabled(this.hud.prestigePending > 0)
           .onClick(() => {
@@ -405,8 +487,8 @@ export struct UpgradeDrawer {
           Button(tech.level >= tech.maxLevel ? 'MAX' : `✦${tech.costNext}`)
             .height(34)
             .fontSize(12)
-            .fontColor(tech.canAfford ? '#0E0B1E' : '#7A739C')
-            .backgroundColor(tech.canAfford ? '#D49BFF' : '#1E1936')
+            .fontColor(tech.canAfford ? '#0E0B1E' : '#9C97BD')
+            .backgroundColor(tech.canAfford ? '#D49BFF' : '#252042')
             .borderRadius(8)
             .onClick(() => {
               this.onBuyPrestigeTech(tech.id);
@@ -416,7 +498,7 @@ export struct UpgradeDrawer {
         .padding(10)
         .borderRadius(10)
         .backgroundColor('#1E1938')
-      }, (tech: HudPrestigeTechItem) => tech.id)
+      }, (tech: HudPrestigeTechItem) => `${tech.id}_${tech.level}_${tech.canAfford ? 1 : 0}`)
     }
     .width('100%')
   }

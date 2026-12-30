@@ -404,8 +404,8 @@ export class PixelCanvasRenderer {
     const overdrive: boolean = engine.overdriveActiveSec > 0;
     const pxStep: number = Math.max(2, Math.round(drawR / 78));
 
-    // Layer 1: Deep Space backdrop + pixel starfield + atmospheric halo
-    this.drawDeepSpaceLayer(ctx, w, h, pCx, pCy, drawR, engine.elapsedTime, palette, overdrive);
+    // Layer 1: Deep Space backdrop + pixel starfield + atmospheric halo (keep backdrop/compass anchored!)
+    this.drawDeepSpaceLayer(ctx, w, h, cx, cy, pCx, pCy, drawR, engine.elapsedTime, palette, overdrive);
 
     ctx.save();
     const shake = this.vfx.getShakeOffset();
@@ -567,6 +567,8 @@ export class PixelCanvasRenderer {
     h: number,
     cx: number,
     cy: number,
+    haloCx: number,
+    haloCy: number,
     drawR: number,
     t: number,
     palette: PlanetPalette,
@@ -632,14 +634,14 @@ export class PixelCanvasRenderer {
     }
     ctx.restore();
 
-    // Cleaner, tighter atmospheric corona so the planet edge reads razor-sharp
-    const halo = ctx.createRadialGradient(cx, cy, drawR * 0.90, cx, cy, drawR * 1.34);
+    // Cleaner, tighter atmospheric corona following the recoiling planet center
+    const halo = ctx.createRadialGradient(haloCx, haloCy, drawR * 0.90, haloCx, haloCy, drawR * 1.34);
     halo.addColorStop(0.0, overdrive ? 'rgba(247, 215, 116, 0.28)' : palette.haloInner);
     halo.addColorStop(0.55, overdrive ? 'rgba(255, 160, 62, 0.08)' : palette.bgAccent);
     halo.addColorStop(1.0, palette.haloOuter);
     ctx.fillStyle = halo;
     ctx.beginPath();
-    ctx.arc(cx, cy, drawR * 1.34, 0, Math.PI * 2);
+    ctx.arc(haloCx, haloCy, drawR * 1.34, 0, Math.PI * 2);
     ctx.fill();
   }
 

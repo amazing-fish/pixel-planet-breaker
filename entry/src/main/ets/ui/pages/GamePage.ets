@@ -10,6 +10,7 @@ import { FrameLoopAdapter } from '../../platform/FrameLoopAdapter';
 import { createArkOffscreenCanvas, wrapArkCanvasContext } from '../../platform/HarmonyCanvasAdapter';
 import { SaveStorage } from '../../platform/SaveStorage';
 import { PixelCanvasRenderer } from '../../render/PixelCanvasRenderer';
+import { ICanvas2D } from '../../render/RenderTypes';
 import { AmmoBar } from '../components/AmmoBar';
 import { GalaxyAtlasModal } from '../components/GalaxyAtlasModal';
 import { OfflineModal } from '../components/OfflineModal';
@@ -22,6 +23,7 @@ import { UpgradeDrawer } from '../components/UpgradeDrawer';
 struct GamePage {
   private canvasSettings: RenderingContextSettings = new RenderingContextSettings(true);
   private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.canvasSettings);
+  private wrappedCanvas: ICanvas2D = wrapArkCanvasContext(this.canvasCtx);
   private engine: GameEngine = new GameEngine();
   private renderer: PixelCanvasRenderer = new PixelCanvasRenderer(createArkOffscreenCanvas);
   private storage: SaveStorage = new SaveStorage();
@@ -107,8 +109,7 @@ struct GamePage {
       if (!this.renderer.vfx.consumeHitstop(dtSec)) {
         this.engine.stepFrame(dtSec);
       }
-      const wrapped = wrapArkCanvasContext(this.canvasCtx);
-      this.renderer.renderFrame(wrapped, this.engine, dtSec);
+      this.renderer.renderFrame(this.wrappedCanvas, this.engine, dtSec);
     });
     if (this.appInForeground) {
       this.frameLoop.start();
@@ -200,7 +201,9 @@ struct GamePage {
           .width('100%')
           .height('100%')
           .onReady(() => {
-            this.updateCanvasViewport(this.canvasWidthVp, this.canvasHeightVp);
+            const cw: number = this.canvasCtx.width > 20 ? this.canvasCtx.width : this.canvasWidthVp;
+            const ch: number = this.canvasCtx.height > 20 ? this.canvasCtx.height : this.canvasHeightVp;
+            this.updateCanvasViewport(cw, ch);
           })
           .onAreaChange((_oldVal: Area, newVal: Area) => {
             const w: number = Number(newVal.width);

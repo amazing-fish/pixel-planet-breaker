@@ -23,8 +23,8 @@ export class VfxController {
   }
 
   addPlanetImpulse(ix: number, iy: number): void {
-    this.planetVelX = Math.max(-140, Math.min(140, this.planetVelX + ix));
-    this.planetVelY = Math.max(-140, Math.min(140, this.planetVelY + iy));
+    this.planetVelX = Math.max(-90, Math.min(90, this.planetVelX + ix));
+    this.planetVelY = Math.max(-90, Math.min(90, this.planetVelY + iy));
   }
 
   triggerHitFlash(durationSec: number = 0.065): void {
@@ -51,20 +51,20 @@ export class VfxController {
   }
 
   update(dt: number): void {
-    this.phase += dt * 38;
-    this.trauma = Math.max(0, this.trauma - dt * 3.4);
-    this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
-    this.supernovaFlashAlpha = Math.max(0, this.supernovaFlashAlpha - dt * 1.6);
+    const safeDt: number = Math.max(0.001, Math.min(0.25, dt));
+    this.phase += safeDt * 38;
+    this.trauma = Math.max(0, this.trauma - safeDt * 3.4);
+    this.hitFlashTimer = Math.max(0, this.hitFlashTimer - safeDt);
+    this.supernovaFlashAlpha = Math.max(0, this.supernovaFlashAlpha - safeDt * 1.6);
 
-    // Critically damped crisp recoil spring (k=240, c=22)
-    const k: number = 240;
-    const c: number = 22;
-    const ax: number = -k * this.planetOffsetX - c * this.planetVelX;
-    const ay: number = -k * this.planetOffsetY - c * this.planetVelY;
-    this.planetVelX += ax * dt;
-    this.planetVelY += ay * dt;
-    this.planetOffsetX = Math.max(-6, Math.min(6, this.planetOffsetX + this.planetVelX * dt));
-    this.planetOffsetY = Math.max(-6, Math.min(6, this.planetOffsetY + this.planetVelY * dt));
+    // Unconditionally stable implicit Euler critically damped recoil spring (never diverges at low FPS)
+    const k: number = 220;
+    const c: number = 30;
+    const denom: number = 1 + c * safeDt + k * safeDt * safeDt;
+    this.planetVelX = (this.planetVelX - k * this.planetOffsetX * safeDt) / denom;
+    this.planetVelY = (this.planetVelY - k * this.planetOffsetY * safeDt) / denom;
+    this.planetOffsetX = Math.max(-4.5, Math.min(4.5, this.planetOffsetX + this.planetVelX * safeDt));
+    this.planetOffsetY = Math.max(-4.5, Math.min(4.5, this.planetOffsetY + this.planetVelY * safeDt));
     if (Math.abs(this.planetOffsetX) < 0.04 && Math.abs(this.planetVelX) < 0.2) {
       this.planetOffsetX = 0;
       this.planetVelX = 0;
