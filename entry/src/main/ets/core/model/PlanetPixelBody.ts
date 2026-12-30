@@ -184,9 +184,9 @@ function sampleNoise3d(grid: Float32Array, x: number, y: number, z: number): num
   const xfRaw: number = x + 64;
   const yfRaw: number = y + 64;
   const zfRaw: number = z + 64;
-  const x0: number = xfRaw | 0;
-  const y0: number = yfRaw | 0;
-  const z0: number = zfRaw | 0;
+  const x0: number = xfRaw >= 0 ? (xfRaw | 0) : Math.floor(xfRaw);
+  const y0: number = yfRaw >= 0 ? (yfRaw | 0) : Math.floor(yfRaw);
+  const z0: number = zfRaw >= 0 ? (zfRaw | 0) : Math.floor(zfRaw);
   const xi0: number = x0 & NOISE_MASK;
   const yi0: number = y0 & NOISE_MASK;
   const zi0: number = z0 & NOISE_MASK;

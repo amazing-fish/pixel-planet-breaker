@@ -888,6 +888,13 @@ function stepBoot(): void {
   updateBootUi(100, '进入星域...');
   if (elBootLoader) {
     elBootLoader.classList.add('hidden');
+    const removeLoader = (): void => {
+      if (elBootLoader.parentElement) {
+        elBootLoader.remove();
+      }
+    };
+    elBootLoader.addEventListener('transitionend', removeLoader, { once: true });
+    window.setTimeout(removeLoader, 400);
   }
   lastFrameMs = performance.now();
   requestAnimationFrame(loop);

@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit';
 import { FacilityId } from '../../core/config/FacilitiesConfig';
 import { PrestigeTechId, UpgradeId } from '../../core/config/UpgradesConfig';
 import { WeaponId } from '../../core/config/WeaponsConfig';
-import { HudSnapshot } from '../../core/model/GameState';
+import { GameSaveData, HudSnapshot } from '../../core/model/GameState';
 import { GameEngine } from '../../core/simulation/GameEngine';
 import { OfflineCalcResult } from '../../core/simulation/OfflineCalculator';
 import { AudioHapticsAdapter } from '../../platform/AudioHapticsAdapter';
@@ -96,7 +96,8 @@ struct GamePage {
     let tick: number = 0;
     this.loaderTimerId = setInterval((): void => {
       tick += 1;
-      this.loaderAngle = (this.loaderAngle + 10) % 360;
+      // 1800 is the LCM of 360 and 360/1.4 so both outer and inner rings wrap seamlessly
+      this.loaderAngle = (this.loaderAngle + 10) % 1800;
       this.loaderPulse = 0.92 + 0.10 * Math.sin(tick * 0.25);
     }, 33);
   }
@@ -109,29 +110,34 @@ struct GamePage {
   }
 
   private async initPlatformAsync(): Promise<void> {
-    // Yield immediately so ArkUI paints the animated loading screen on Frame 1
-    await yieldUiFrame(16);
-    if (this.disposed) {
-      return;
-    }
+    try {
+      // Yield immediately so ArkUI paints the animated loading screen on Frame 1
+      await yieldUiFrame(16);
+      if (this.disposed) {
+        return;
+      }
 
-    const context = getContext(this) as common.UIAbilityContext;
-    this.loadProgress = 18;
-    this.loadStage = '初始化本地存档与音频...';
-    await this.storage.init(context);
-    this.audioHaptics.init().catch(() => {});
-    if (this.disposed) {
-      return;
-    }
+      let loaded: GameSaveData | null = null;
+      this.loadProgress = 18;
+      this.loadStage = '初始化本地存档与音频...';
+      try {
+        const context = getContext(this) as common.UIAbilityContext;
+        await this.storage.init(context);
+        this.audioHaptics.init().catch(() => {});
+        if (this.disposed) {
+          return;
+        }
+        this.loadProgress = 34;
+        this.loadStage = '读取星域探索记录...';
+        loaded = await this.storage.load();
+      } catch (_storageErr) {
+        loaded = null;
+      }
+      if (this.disposed) {
+        return;
+      }
 
-    this.loadProgress = 34;
-    this.loadStage = '读取星域探索记录...';
-    const loaded = await this.storage.load();
-    if (this.disposed) {
-      return;
-    }
-
-    const engine: GameEngine = new GameEngine(loaded ?? undefined, 987654321, true);
+      const engine: GameEngine = new GameEngine(loaded ?? undefined, 987654321, true);
     const renderer: PixelCanvasRenderer = new PixelCanvasRenderer(createArkOffscreenCanvas, 'balanced');
     this.engine = engine;
     this.renderer = renderer;
@@ -202,8 +208,12 @@ struct GamePage {
       }
       this.renderer.renderFrame(this.wrappedCanvas, this.engine, dtSec);
     });
-    if (this.appInForeground) {
-      this.frameLoop.start();
+      if (this.appInForeground) {
+        this.frameLoop.start();
+      }
+    } catch (_err) {
+      this.stopLoaderAnimation();
+      this.loadStage = '启动遇到异常，请重新打开应用';
     }
   }
 
@@ -324,7 +334,7 @@ struct GamePage {
       .width(104)
       .height(104)
 
-      Text('像素破星者')
+      Text('像素碎星')
         .fontSize(22)
         .fontWeight(FontWeight.Bold)
         .fontColor('#F2EEFF')
