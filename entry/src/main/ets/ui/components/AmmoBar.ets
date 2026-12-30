@@ -15,6 +15,23 @@ export struct AmmoBar {
     return arr;
   }
 
+  private getPipFillWidth(idx: number): number {
+    if (idx < this.hud.ammoFull) {
+      return 16;
+    }
+    if (idx === this.hud.ammoFull) {
+      return Math.max(0, Math.min(16, 16 * this.hud.ammoRegenProgress));
+    }
+    return 0;
+  }
+
+  private getPipFillColor(idx: number): string {
+    if (idx < this.hud.ammoFull) {
+      return this.hud.overdriveActiveSec > 0 ? '#FFE56E' : '#6EF2D6';
+    }
+    return this.hud.overdriveActiveSec > 0 ? '#B59B3B' : '#3A8B84';
+  }
+
   build() {
     Column({ space: 6 }) {
       // Quick-switch weapon hotbar (1-5)
@@ -73,26 +90,20 @@ export struct AmmoBar {
 
       Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
         ForEach(this.pipIndices(), (idx: number) => {
-          Stack() {
+          Stack({ alignContent: Alignment.Start }) {
             Row()
               .width(16)
               .height(8)
               .borderRadius(2)
               .backgroundColor('#1E1A38')
-            if (idx < this.hud.ammoFull) {
-              Row()
-                .width(16)
-                .height(8)
-                .borderRadius(2)
-                .backgroundColor(this.hud.overdriveActiveSec > 0 ? '#FFE56E' : '#6EF2D6')
-            } else if (idx === this.hud.ammoFull) {
-              Row()
-                .width(Math.max(0, Math.min(16, 16 * this.hud.ammoRegenProgress)))
-                .height(8)
-                .borderRadius(2)
-                .backgroundColor(this.hud.overdriveActiveSec > 0 ? '#B59B3B' : '#3A8B84')
-            }
+            Row()
+              .width(this.getPipFillWidth(idx))
+              .height(8)
+              .borderRadius(2)
+              .backgroundColor(this.getPipFillColor(idx))
           }
+          .width(16)
+          .height(8)
           .margin({ right: 4, bottom: 2 })
         }, (idx: number) => `${idx}`)
       }
