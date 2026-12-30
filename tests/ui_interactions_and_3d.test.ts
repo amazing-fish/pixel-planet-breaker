@@ -9,50 +9,59 @@ function createMockCanvasFactory(): {
   mainCtx: ICanvas2D;
   factory: (width: number, height: number) => IOffscreenCanvas;
   getLastImage: () => IImageData | null;
+  getSmoothingDuringDraw: () => boolean | null;
 } {
   let lastImage: IImageData | null = null;
+  let smoothingDuringDraw: boolean | null = null;
   const noopGrad: IGradient = { addColorStop: () => {} };
-  const makeCtx = (): ICanvas2D => ({
-    fillStyle: '',
-    strokeStyle: '',
-    lineWidth: 1,
-    globalAlpha: 1,
-    globalCompositeOperation: 'source-over',
-    imageSmoothingEnabled: false,
-    font: '',
-    textAlign: 'left',
-    textBaseline: 'alphabetic',
-    save: () => {},
-    restore: () => {},
-    translate: () => {},
-    rotate: () => {},
-    scale: () => {},
-    clearRect: () => {},
-    fillRect: () => {},
-    strokeRect: () => {},
-    beginPath: () => {},
-    closePath: () => {},
-    moveTo: () => {},
-    lineTo: () => {},
-    arc: () => {},
-    ellipse: () => {},
-    fill: () => {},
-    stroke: () => {},
-    fillText: () => {},
-    createRadialGradient: () => noopGrad,
-    createLinearGradient: () => noopGrad,
-    drawImage: () => {},
-    getImageData: (_sx: number, _sy: number, sw: number, sh: number): IImageData => ({
-      width: sw,
-      height: sh,
-      data: new Uint8ClampedArray(sw * sh * 4)
-    }),
-    putImageData: (img: IImageData) => {
-      lastImage = img;
-    }
-  });
-  const offCtx = makeCtx();
-  const mainCtx = makeCtx();
+  const makeCtx = (recordDrawSmoothing: boolean): ICanvas2D => {
+    const ctx: ICanvas2D = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      globalAlpha: 1,
+      globalCompositeOperation: 'source-over',
+      imageSmoothingEnabled: false,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      save: () => {},
+      restore: () => {},
+      translate: () => {},
+      rotate: () => {},
+      scale: () => {},
+      clearRect: () => {},
+      fillRect: () => {},
+      strokeRect: () => {},
+      beginPath: () => {},
+      closePath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      arc: () => {},
+      ellipse: () => {},
+      fill: () => {},
+      stroke: () => {},
+      fillText: () => {},
+      createRadialGradient: () => noopGrad,
+      createLinearGradient: () => noopGrad,
+      drawImage: () => {
+        if (recordDrawSmoothing) {
+          smoothingDuringDraw = ctx.imageSmoothingEnabled;
+        }
+      },
+      getImageData: (_sx: number, _sy: number, sw: number, sh: number): IImageData => ({
+        width: sw,
+        height: sh,
+        data: new Uint8ClampedArray(sw * sh * 4)
+      }),
+      putImageData: (img: IImageData) => {
+        lastImage = img;
+      }
+    };
+    return ctx;
+  };
+  const offCtx = makeCtx(false);
+  const mainCtx = makeCtx(true);
   return {
     mainCtx,
     factory: (width: number, height: number): IOffscreenCanvas => ({
@@ -61,7 +70,8 @@ function createMockCanvasFactory(): {
       getContext2D: () => offCtx,
       getSource: () => ({ tag: 'mock-bitmap' })
     }),
-    getLastImage: () => lastImage
+    getLastImage: () => lastImage,
+    getSmoothingDuringDraw: () => smoothingDuringDraw
   };
 }
 
@@ -244,26 +254,26 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
 
   it('maintains strong 3D spherical terminator contrast, Nyquist-safe resolution tiers, crater depth relief, and smooth rotation', () => {
     expect(getQualityProfile('high').planetRenderSize).toBe(128);
-    expect(getQualityProfile('balanced').planetRenderSize).toBe(112);
-    expect(getQualityProfile('performance').planetRenderSize).toBe(92);
+    expect(getQualityProfile('balanced').planetRenderSize).toBe(104);
+    expect(getQualityProfile('performance').planetRenderSize).toBe(88);
 
     const mock = createMockCanvasFactory();
     const cache = new PlanetLightingCache(mock.factory);
     const engine = new GameEngine(undefined, 777);
 
-    // Render intact sphere at default 112x112
+    // Render intact sphere at default 104x104
     cache.renderLitRotatedPlanet(mock.mainCtx, engine.planet, 200, 200, 120, 0.0, 0, 0);
     const intact = mock.getLastImage()!;
-    expect(intact.width).toBe(112);
-    expect(intact.height).toBe(112);
+    expect(intact.width).toBe(104);
+    expect(intact.height).toBe(104);
     const intactSnapshot: IImageData = {
       width: intact.width,
       height: intact.height,
       data: new Uint8ClampedArray(intact.data)
     };
 
-    const sunlitLuma = meanRegionLuma(intactSnapshot, 24, 24, 48, 48);
-    const shadowLuma = meanRegionLuma(intactSnapshot, 64, 64, 88, 88);
+    const sunlitLuma = meanRegionLuma(intactSnapshot, 22, 22, 44, 44);
+    const shadowLuma = meanRegionLuma(intactSnapshot, 60, 60, 82, 82);
     expect(sunlitLuma).toBeGreaterThan(0);
     expect(shadowLuma).toBeGreaterThan(0);
     expect(sunlitLuma / shadowLuma).toBeGreaterThanOrEqual(1.55);
@@ -281,7 +291,7 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     };
 
     // Measure luminance inside front-center crater region vs intact sunlit crust
-    const craterRegion = { x0: 45, y0: 45, x1: 67, y1: 67 };
+    const craterRegion = { x0: 42, y0: 42, x1: 62, y1: 62 };
     let diffPixels = 0;
     let minCraterLuma = 999;
     let maxCraterLuma = 0;
@@ -301,7 +311,7 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     expect(maxCraterLuma - minCraterLuma).toBeGreaterThan(35);
 
     // Verify rotation actually re-rasterizes changed pixels while keeping global luminance stable
-    const beforeMean = meanRegionLuma(carvedSnapshot, 0, 0, 111, 111);
+    const beforeMean = meanRegionLuma(carvedSnapshot, 0, 0, 103, 103);
     engine.planet.applyTrackballDrag(4, 2, 120);
     cache.renderLitRotatedPlanet(mock.mainCtx, engine.planet, 200, 200, 120, 0.10, 0, 0);
     const rotated = mock.getLastImage()!;
@@ -316,7 +326,7 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
       }
     }
     expect(changedPixels).toBeGreaterThan(20);
-    const afterMean = meanRegionLuma(rotated, 0, 0, 111, 111);
+    const afterMean = meanRegionLuma(rotated, 0, 0, 103, 103);
     expect(beforeMean).toBeGreaterThan(0);
     expect(afterMean).toBeGreaterThan(0);
     expect(Math.abs(afterMean - beforeMean) / beforeMean).toBeLessThan(0.12);
@@ -327,16 +337,22 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     const cache = new PlanetLightingCache(mock.factory);
     const engine = new GameEngine(undefined, 777);
 
-    // Paint a uniform dark-rock front shell around a single bright core-gold marker voxel (MAT_CORE_A = 9)
+    // Paint a uniform dark slate-blue rock shell around a single screen-center mint-cyan core marker voxel (MAT_CORE_A = 9)
     const body = engine.planet;
-    const hit = body.raycastInwardLocal(0, 0, 1)!;
-    const mx = Math.round(hit.x);
-    const my = Math.round(hit.y);
-    const mz = Math.round(hit.z);
+    const hit = body.raycastScreen(52, 52, 52, 52, (52 * 29) / (29 + 0.9))!;
+    const mx = Math.round(hit.vx);
+    const my = Math.round(hit.vy);
+    const mz = Math.round(hit.vz);
     for (let dz = -5; dz <= 5; dz++) {
+      const nz = mz + dz;
+      if (nz < 0 || nz >= 64) continue;
       for (let dy = -5; dy <= 5; dy++) {
+        const ny = my + dy;
+        if (ny < 0 || ny >= 64) continue;
         for (let dx = -5; dx <= 5; dx++) {
-          const idx = ((mz + dz) << 12) | ((my + dy) << 6) | (mx + dx);
+          const nx = mx + dx;
+          if (nx < 0 || nx >= 64) continue;
+          const idx = (nz << 12) | (ny << 6) | nx;
           if (body.materialGrid[idx] !== 0) {
             body.materialGrid[idx] = 4; // MAT_ROCK_B uniform dark background
           }
@@ -344,58 +360,71 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
       }
     }
     const markerIdx = (mz << 12) | (my << 6) | mx;
-    body.materialGrid[markerIdx] = 9; // MAT_CORE_A high-contrast bright gold voxel
+    body.materialGrid[markerIdx] = 9; // MAT_CORE_A high-contrast mint-cyan voxel
     body.dirtyVersion += 1;
 
-    // Sample baseline background RGB of surrounding MAT_ROCK_B pixels at 0 deg
+    // Confirm planet blit enables smoothing during drawImage while restoring caller's false state
     cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, 0.0, 0, 0);
-    expect(mock.mainCtx.imageSmoothingEnabled).toBe(true);
+    expect(mock.getSmoothingDuringDraw()).toBe(true);
+    expect(mock.mainCtx.imageSmoothingEnabled).toBe(false);
     const firstImg = mock.getLastImage()!;
+
+    // Seed stale non-zero RGB into the reused ImageData buffer so vacuum clearing cannot pass on zero-init alone
+    for (let i = 0; i < firstImg.data.length; i += 4) {
+      firstImg.data[i] = 255;
+      firstImg.data[i + 1] = 128;
+      firstImg.data[i + 2] = 64;
+    }
+    body.dirtyVersion += 1;
+    cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, 0.0, 0, 0);
+    const clearedImg = mock.getLastImage()!;
 
     // Verify all transparent vacuum pixels have R=G=B=A=0 (no stale RGB bilinear halos)
     let vacuumChecked = 0;
-    for (let i = 0; i < firstImg.data.length; i += 4) {
-      if (firstImg.data[i + 3] === 0) {
+    for (let i = 0; i < clearedImg.data.length; i += 4) {
+      if (clearedImg.data[i + 3] === 0) {
         vacuumChecked += 1;
-        expect(firstImg.data[i]).toBe(0);
-        expect(firstImg.data[i + 1]).toBe(0);
-        expect(firstImg.data[i + 2]).toBe(0);
+        expect(clearedImg.data[i]).toBe(0);
+        expect(clearedImg.data[i + 1]).toBe(0);
+        expect(clearedImg.data[i + 2]).toBe(0);
       }
     }
     expect(vacuumChecked).toBeGreaterThan(500);
 
-    // Rotate 0..45 deg in 12 steps and measure effective width sqrt(sum(markerWeight))
-    const effWidths: number[] = [];
+    // Rotate 0..45 deg in 12 steps and track exact projected markerEnergy (catches 1->2 and 1->3 jumps)
+    const markerEnergies: number[] = [];
     for (let step = 0; step < 12; step++) {
       if (step > 0) {
         body.applyTrackballDrag(8.2, 0, 120);
       }
       cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, step * 0.02, 0, 0);
       const img = mock.getLastImage()!;
-      // Compare bright gold excess (r - b) relative to dark rock baseline in central band
+      const p = body.localToWorld3D(mx, my, mz, 52, 52, (52 * 29) / (29 + 0.9));
+      const cx = Math.round(p.x);
+      const cy = Math.round(p.y);
       let markerEnergy = 0;
-      for (let y = 40; y <= 72; y++) {
-        for (let x = 40; x <= 100; x++) {
+      for (let y = Math.max(0, cy - 3); y <= Math.min(img.height - 1, cy + 3); y++) {
+        for (let x = Math.max(0, cx - 3); x <= Math.min(img.width - 1, cx + 3); x++) {
           const off = (y * img.width + x) * 4;
           if (img.data[off + 3] === 255) {
-            const warmExcess = Math.max(0, img.data[off] - img.data[off + 2] - 40);
-            markerEnergy += warmExcess / 180;
+            const gExcess = Math.max(0, img.data[off + 1] - 120);
+            markerEnergy += gExcess / 135;
           }
         }
       }
-      expect(markerEnergy).toBeGreaterThan(0.2);
-      effWidths.push(Math.sqrt(markerEnergy));
+      expect(markerEnergy).toBeGreaterThan(1.0);
+      markerEnergies.push(markerEnergy);
     }
 
-    let maxStepRatio = 1;
-    for (let i = 1; i < effWidths.length; i++) {
-      const a = effWidths[i - 1];
-      const b = effWidths[i];
+    let maxEnergyStepRatio = 1;
+    for (let i = 1; i < markerEnergies.length; i++) {
+      const a = markerEnergies[i - 1];
+      const b = markerEnergies[i];
       const ratio = Math.max(a / b, b / a);
-      if (ratio > maxStepRatio) {
-        maxStepRatio = ratio;
+      if (ratio > maxEnergyStepRatio) {
+        maxEnergyStepRatio = ratio;
       }
     }
-    expect(maxStepRatio).toBeLessThanOrEqual(1.45);
+    expect(maxEnergyStepRatio).toBeLessThanOrEqual(1.45);
   });
 });

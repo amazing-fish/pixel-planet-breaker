@@ -14,8 +14,8 @@ import {
 } from '../core/model/PlanetPixelBody';
 import { ICanvas2D, IImageData, IOffscreenCanvas, OffscreenCanvasFactory } from './RenderTypes';
 
-const DEFAULT_RENDER_SIZE: number = 112;
-const BOUND_R: number = PLANET_VOXEL_RADIUS + 0.55;
+const DEFAULT_RENDER_SIZE: number = 104;
+const BOUND_R: number = PLANET_VOXEL_RADIUS + 0.9;
 const SIN_LUT_SIZE: number = 64;
 const SIN_LUT_MASK: number = SIN_LUT_SIZE - 1;
 const SIN_LUT: Float32Array = new Float32Array(SIN_LUT_SIZE);
@@ -189,7 +189,7 @@ export class PlanetLightingCache {
       const fnzFaceZ: number = -stepZ * m8;
 
       // Sub-voxel face-coverage AA half-width in local voxel units (scaled to pixel footprint)
-      const aaHalf: number = Math.min(0.46, invScaleX * 0.55);
+      const aaHalf: number = Math.min(0.42, invScaleX * 0.50);
       const invTwoAa: number = 0.5 / aaHalf;
       const oneMinusAa: number = 1 - aaHalf;
       const stepYStride: number = stepY << 6;
@@ -318,7 +318,7 @@ export class PlanetLightingCache {
           let g: number = lut[lutOff + 1];
           let b: number = lut[lutOff + 2];
 
-          // Sub-voxel face-coverage AA across voxel face borders (including curved-sphere staircase fallback)
+          // Symmetric sub-voxel face-coverage AA (prioritizes exposed outward step-wall neighbor, then same-plane, then inward step-down)
           if (hitAxis >= 0) {
             let u: number = 0.5;
             let v: number = 0.5;
@@ -326,6 +326,7 @@ export class PlanetLightingCache {
             let vCoord: number = 0;
             let uStride: number = 1;
             let vStride: number = 64;
+            let outwardValid: boolean = false;
             let inwardValid: boolean = false;
             let inwardStride: number = 0;
 
@@ -336,6 +337,7 @@ export class PlanetLightingCache {
               vCoord = vz;
               uStride = 64;
               vStride = 4096;
+              outwardValid = (vx - stepX) >= 0 && (vx - stepX) < VOXEL_DIM;
               inwardValid = (vx + stepX) >= 0 && (vx + stepX) < VOXEL_DIM;
               inwardStride = stepX;
             } else if (hitAxis === 1) {
@@ -345,6 +347,7 @@ export class PlanetLightingCache {
               vCoord = vz;
               uStride = 1;
               vStride = 4096;
+              outwardValid = (vy - stepY) >= 0 && (vy - stepY) < VOXEL_DIM;
               inwardValid = (vy + stepY) >= 0 && (vy + stepY) < VOXEL_DIM;
               inwardStride = stepYStride;
             } else {
@@ -354,14 +357,19 @@ export class PlanetLightingCache {
               vCoord = vy;
               uStride = 1;
               vStride = 64;
+              outwardValid = (vz - stepZ) >= 0 && (vz - stepZ) < VOXEL_DIM;
               inwardValid = (vz + stepZ) >= 0 && (vz + stepZ) < VOXEL_DIM;
               inwardStride = stepZStride;
             }
 
             if (u < aaHalf && uCoord > 0) {
-              let nMat: number = matGrid[hitIdx - uStride];
+              const baseN: number = hitIdx - uStride;
+              let nMat: number = outwardValid ? matGrid[baseN - inwardStride] : MAT_VACUUM;
+              if (nMat === MAT_VACUUM) {
+                nMat = matGrid[baseN];
+              }
               if (nMat === MAT_VACUUM && inwardValid) {
-                nMat = matGrid[hitIdx - uStride + inwardStride];
+                nMat = matGrid[baseN + inwardStride];
               }
               if (nMat !== MAT_VACUUM && nMat !== hitMat) {
                 const w: number = (aaHalf - u) * invTwoAa;
@@ -371,9 +379,13 @@ export class PlanetLightingCache {
                 b += (lut[nOff + 2] - b) * w;
               }
             } else if (u > oneMinusAa && uCoord < VOXEL_DIM - 1) {
-              let nMat: number = matGrid[hitIdx + uStride];
+              const baseN: number = hitIdx + uStride;
+              let nMat: number = outwardValid ? matGrid[baseN - inwardStride] : MAT_VACUUM;
+              if (nMat === MAT_VACUUM) {
+                nMat = matGrid[baseN];
+              }
               if (nMat === MAT_VACUUM && inwardValid) {
-                nMat = matGrid[hitIdx + uStride + inwardStride];
+                nMat = matGrid[baseN + inwardStride];
               }
               if (nMat !== MAT_VACUUM && nMat !== hitMat) {
                 const w: number = (u - oneMinusAa) * invTwoAa;
@@ -385,9 +397,13 @@ export class PlanetLightingCache {
             }
 
             if (v < aaHalf && vCoord > 0) {
-              let nMat: number = matGrid[hitIdx - vStride];
+              const baseN: number = hitIdx - vStride;
+              let nMat: number = outwardValid ? matGrid[baseN - inwardStride] : MAT_VACUUM;
+              if (nMat === MAT_VACUUM) {
+                nMat = matGrid[baseN];
+              }
               if (nMat === MAT_VACUUM && inwardValid) {
-                nMat = matGrid[hitIdx - vStride + inwardStride];
+                nMat = matGrid[baseN + inwardStride];
               }
               if (nMat !== MAT_VACUUM && nMat !== hitMat) {
                 const w: number = (aaHalf - v) * invTwoAa;
@@ -397,9 +413,13 @@ export class PlanetLightingCache {
                 b += (lut[nOff + 2] - b) * w;
               }
             } else if (v > oneMinusAa && vCoord < VOXEL_DIM - 1) {
-              let nMat: number = matGrid[hitIdx + vStride];
+              const baseN: number = hitIdx + vStride;
+              let nMat: number = outwardValid ? matGrid[baseN - inwardStride] : MAT_VACUUM;
+              if (nMat === MAT_VACUUM) {
+                nMat = matGrid[baseN];
+              }
               if (nMat === MAT_VACUUM && inwardValid) {
-                nMat = matGrid[hitIdx + vStride + inwardStride];
+                nMat = matGrid[baseN + inwardStride];
               }
               if (nMat !== MAT_VACUUM && nMat !== hitMat) {
                 const w: number = (v - oneMinusAa) * invTwoAa;
@@ -545,8 +565,10 @@ export class PlanetLightingCache {
     const dx: number = Math.round(cx - drawRadius);
     const dy: number = Math.round(cy - drawRadius);
     const ds: number = Math.round(drawSize);
+    const prevSmoothing: boolean = mainCtx.imageSmoothingEnabled;
     mainCtx.imageSmoothingEnabled = true;
     mainCtx.drawImage(this.frameCanvas.getSource(), dx, dy, ds, ds);
+    mainCtx.imageSmoothingEnabled = prevSmoothing;
 
     // Lightweight 1-call hit-flash / instability glow overlay (avoids full re-raycast!)
     const flashMix: number = hitFlashAlpha > 0.01 ? Math.min(0.10, hitFlashAlpha * 0.10) : 0;

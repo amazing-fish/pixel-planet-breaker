@@ -20,7 +20,7 @@ const HIGH_PROFILE: RenderQualityProfile = {
 
 const BALANCED_PROFILE: RenderQualityProfile = {
   tier: 'balanced',
-  planetRenderSize: 112,
+  planetRenderSize: 104,
   dysonSegments: 14,
   maxBrightStars: 16,
   particleScale: 0.72,
@@ -29,7 +29,7 @@ const BALANCED_PROFILE: RenderQualityProfile = {
 
 const PERFORMANCE_PROFILE: RenderQualityProfile = {
   tier: 'performance',
-  planetRenderSize: 92,
+  planetRenderSize: 88,
   dysonSegments: 10,
   maxBrightStars: 10,
   particleScale: 0.45,
