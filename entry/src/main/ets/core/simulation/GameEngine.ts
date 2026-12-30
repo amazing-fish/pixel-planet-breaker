@@ -284,16 +284,50 @@ export class GameEngine {
 
   private lastOfflineResult: OfflineCalcResult | null = null;
   private autoSaveAccumSec: number = 0;
+  private pendingDeferredSaveSec: number = -1;
+  private prewarmPlanetIndex: number = -1;
+  private prewarmBody: PlanetPixelBody | null = null;
   private saveCallback: ((data: GameSaveData) => void) | null = null;
   private pendingShatterTrigger: 'core_80' | 'total_75' = 'core_80';
 
-  constructor(initialSave?: GameSaveData, seed: number = 987654321) {
+  constructor(initialSave?: GameSaveData, seed: number = 987654321, deferPlanetInit: boolean = false) {
     this.rngState = (seed >>> 0) || 987654321;
     this.save = initialSave ? initialSave : createDefaultSaveData(Date.now());
     this.ammo = new AmmoSystem(this.save.planetClearedCount, this.save.upgrades.ammoRegen);
     this.events = new EventDirector(seed ^ 0x5a5a);
-    this.planet = this.getOrCreatePlanetBody(this.save.planetIndex);
+    this.planet = deferPlanetInit
+      ? new PlanetPixelBody(getPlanetConfig(this.save.planetIndex), this.save.upgrades.veinProspecting, true)
+      : this.getOrCreatePlanetBody(this.save.planetIndex);
     this.initVisualPools();
+  }
+
+  stepInitialPlanetLoad(zSlices: number = 8): number {
+    if (!this.planet.isGenerationComplete()) {
+      const done: boolean = this.planet.stepGeneration(zSlices);
+      if (done) {
+        this.restoreSavedStateOntoBody(this.planet, this.save.planetIndex);
+        this.planetCache.set(this.save.planetIndex, this.planet);
+      }
+    }
+    return this.planet.getGenerationProgress();
+  }
+
+  private restoreSavedStateOntoBody(body: PlanetPixelBody, planetIndex: number): void {
+    for (let i = 0; i < this.save.planetStates.length; i++) {
+      const st: SavedPlanetState = this.save.planetStates[i];
+      if (st.planetIndex === planetIndex) {
+        body.applyCarvedMaskRle(st.carvedMaskRle);
+        body.exposedRock = st.exposedRock;
+        body.exposedMantle = st.exposedMantle;
+        body.exposedCore = st.exposedCore;
+        break;
+      }
+    }
+  }
+
+  private clearPrewarm(): void {
+    this.prewarmBody = null;
+    this.prewarmPlanetIndex = -1;
   }
 
   private nextRand(): number {
@@ -311,17 +345,7 @@ export class GameEngine {
       return cached;
     }
     const body = new PlanetPixelBody(getPlanetConfig(planetIndex), this.save.upgrades.veinProspecting);
-    // Restore any saved RLE craters & exposed layers
-    for (let i = 0; i < this.save.planetStates.length; i++) {
-      const st: SavedPlanetState = this.save.planetStates[i];
-      if (st.planetIndex === planetIndex) {
-        body.applyCarvedMaskRle(st.carvedMaskRle);
-        body.exposedRock = st.exposedRock;
-        body.exposedMantle = st.exposedMantle;
-        body.exposedCore = st.exposedCore;
-        break;
-      }
-    }
+    this.restoreSavedStateOntoBody(body, planetIndex);
     this.planetCache.set(planetIndex, body);
     return body;
   }
@@ -606,15 +630,19 @@ export class GameEngine {
     return true;
   }
 
+  aimLauncherAt(x: number, y: number): void {
+    const tx: number = this.viewport.planetCx;
+    const ty: number = this.viewport.height - 14;
+    const ang: number = Math.atan2(y - ty, x - tx);
+    this.launcherAimAngle = Math.max(-Math.PI + 0.25, Math.min(-0.25, ang));
+  }
+
   setHoverPosition(x: number, y: number, active: boolean): void {
     this.hoverScreenX = x;
     this.hoverScreenY = y;
     this.hoverActive = active;
     if (active) {
-      const tx: number = this.viewport.planetCx;
-      const ty: number = this.viewport.height - 14;
-      const ang: number = Math.atan2(y - ty, x - tx);
-      this.launcherAimAngle = Math.max(-Math.PI + 0.25, Math.min(-0.25, ang));
+      this.aimLauncherAt(x, y);
     }
   }
 
@@ -624,6 +652,15 @@ export class GameEngine {
     while (this.accumulator >= FIXED_DT) {
       this.fixedUpdate(FIXED_DT);
       this.accumulator -= FIXED_DT;
+    }
+
+    if (this.pendingDeferredSaveSec >= 0) {
+      this.pendingDeferredSaveSec -= clampedDt;
+      if (this.pendingDeferredSaveSec <= 0) {
+        this.pendingDeferredSaveSec = -1;
+        this.autoSaveAccumSec = 0;
+        this.triggerSave();
+      }
     }
 
     this.hudTimerMs += clampedDt * 1000;
@@ -1061,6 +1098,11 @@ export class GameEngine {
 
   private updateSupernova(dt: number): void {
     this.supernovaTimer -= dt;
+    if (this.supernovaPhase === 'instability' || this.supernovaPhase === 'exploding') {
+      if (this.prewarmBody !== null && !this.prewarmBody.isGenerationComplete()) {
+        this.prewarmBody.stepGeneration(2);
+      }
+    }
     if (this.supernovaPhase === 'instability') {
       this.planet.angVelY += dt * 5.0;
       if (this.supernovaTimer <= 0) {
@@ -1093,6 +1135,11 @@ export class GameEngine {
     this.supernovaTimer = 0.55;
     this.projectiles.length = 0;
     this.clearActivePods();
+    const nextIdx: number = this.save.planetIndex + 1;
+    if (!this.planetCache.has(nextIdx)) {
+      this.prewarmPlanetIndex = nextIdx;
+      this.prewarmBody = new PlanetPixelBody(getPlanetConfig(nextIdx), this.save.upgrades.veinProspecting, true);
+    }
     this.bus.hapticCue.emit({ tier: 'heavy' });
     this.bus.audioCue.emit({ cue: 'core_shatter', gain: 1.0 });
     this.notifyHudNow();
@@ -1112,12 +1159,14 @@ export class GameEngine {
       coreBonusGold: shatter.coreBonusGold * valMult * prodMult
     });
 
-    const perSampleGold: number = shatter.samples.length > 0
-      ? totalBonusGold / shatter.samples.length
+    const maxBurstGems: number = Math.min(48, shatter.samples.length);
+    const step: number = maxBurstGems > 0 ? shatter.samples.length / maxBurstGems : 1;
+    const perSampleGold: number = maxBurstGems > 0
+      ? totalBonusGold / maxBurstGems
       : totalBonusGold;
 
-    for (let i = 0; i < shatter.samples.length; i++) {
-      const sample: DetachedVoxel = shatter.samples[i];
+    for (let i = 0; i < maxBurstGems; i++) {
+      const sample: DetachedVoxel = shatter.samples[Math.floor(i * step)];
       const world = this.planet.localToWorld3D(
         sample.localX,
         sample.localY,
@@ -1153,13 +1202,27 @@ export class GameEngine {
         newMaxAmmo: this.ammo.maxAmmo
       });
     }
-    this.triggerSave();
+    // Defer JSON serialization & Preferences flush off the explosion frame
+    this.pendingDeferredSaveSec = 0.35;
     this.notifyHudNow();
   }
 
   private advanceToNextPlanet(): void {
-    this.save.planetIndex += 1;
-    this.planet = this.getOrCreatePlanetBody(this.save.planetIndex);
+    const nextIdx: number = this.save.planetIndex + 1;
+    this.save.planetIndex = nextIdx;
+    if (this.prewarmBody !== null && this.prewarmPlanetIndex === nextIdx) {
+      const readyBody: PlanetPixelBody = this.prewarmBody;
+      this.clearPrewarm();
+      if (!readyBody.isGenerationComplete()) {
+        readyBody.stepGeneration(64);
+      }
+      this.restoreSavedStateOntoBody(readyBody, nextIdx);
+      this.planetCache.set(nextIdx, readyBody);
+      this.planet = readyBody;
+    } else {
+      this.clearPrewarm();
+      this.planet = this.getOrCreatePlanetBody(nextIdx);
+    }
     this.supernovaPhase = 'spawning';
     this.supernovaTimer = 0.45;
     this.planetSpawnScale = 0.05;
@@ -1612,7 +1675,7 @@ export class GameEngine {
     this.firedDuringGesture = false;
     this.lastDragVelX = 0;
     this.lastDragVelY = 0;
-    this.setHoverPosition(x, y, true);
+    this.aimLauncherAt(x, y);
   }
 
   onPointerMove(pointerId: number, x: number, y: number): void {
@@ -1635,7 +1698,7 @@ export class GameEngine {
       this.lastDragVelY = stepDx * scale * 8.5;
       this.lastDragVelX = -stepDy * scale * 8.5;
     } else if (this.gestureMode === 'hold_fire') {
-      this.setHoverPosition(x, y, true);
+      this.aimLauncherAt(x, y);
     }
 
     this.pointerLastX = x;
@@ -1652,6 +1715,7 @@ export class GameEngine {
     this.activePointerId = -1;
     this.pointerHoldSec = 0;
     this.firedDuringGesture = false;
+    this.hoverActive = false;
 
     if (modeAtRelease === 'spin') {
       this.planet.angVelX = Math.max(-1.8, Math.min(1.8, this.lastDragVelX));
@@ -1695,6 +1759,7 @@ export class GameEngine {
     this.activePointerId = -1;
     this.pointerHoldSec = 0;
     this.firedDuringGesture = false;
+    this.hoverActive = false;
   }
 
   /**
@@ -2010,6 +2075,7 @@ export class GameEngine {
     this.save.facilities.dyson_siphon = 0;
     this.save.planetStates = [];
     this.planetCache.clear();
+    this.clearPrewarm();
     this.projectiles.length = 0;
     this.clearActivePods();
     this.overdriveCharge = 0;
@@ -2073,6 +2139,7 @@ export class GameEngine {
     }
     this.syncPlanetStateIntoSave(this.planet);
     this.planetCache.set(this.save.planetIndex, this.planet);
+    this.clearPrewarm();
     this.projectiles.length = 0;
     this.clearActivePods();
 
@@ -2144,6 +2211,8 @@ export class GameEngine {
     if (!validated) return false;
     this.save = validated;
     this.planetCache.clear();
+    this.clearPrewarm();
+    this.pendingDeferredSaveSec = -1;
     this.projectiles.length = 0;
     this.clearActivePods();
     this.ammo.syncLimits(this.save.planetClearedCount, this.save.upgrades.ammoRegen);

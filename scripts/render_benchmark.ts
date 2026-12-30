@@ -1,4 +1,6 @@
 import { performance } from 'node:perf_hooks';
+import { getPlanetConfig } from '../entry/src/main/ets/core/config/PlanetsConfig';
+import { PlanetPixelBody } from '../entry/src/main/ets/core/model/PlanetPixelBody';
 import { GameEngine } from '../entry/src/main/ets/core/simulation/GameEngine';
 import { PixelCanvasRenderer } from '../entry/src/main/ets/render/PixelCanvasRenderer';
 import { PlanetLightingCache } from '../entry/src/main/ets/render/PlanetLightingCache';
@@ -198,8 +200,16 @@ function runSceneBenchmark(): void {
   const idlePuts = rcOffCounters.putImageDataCalls - putsBeforeIdle;
   const raycastIdleCacheHitPct = ((100 - idlePuts) / 100) * 100;
 
+  const tGen0 = performance.now();
+  const benchBody = new PlanetPixelBody(getPlanetConfig(0), 0);
+  const planetGenMs = performance.now() - tGen0;
+  void benchBody;
+
   console.log(JSON.stringify({
     frames,
+    qualityTier: renderer.qualityGovernor.getTier(),
+    planetRenderSize: renderer.lightingCache.getRenderSize(),
+    planetGenMs: Number(planetGenMs.toFixed(3)),
     avgFrameMs: Number(avgFrameMs.toFixed(3)),
     raycastActiveMs: Number(raycastActiveMs.toFixed(3)),
     raycastIdleCacheHitPct: Number(raycastIdleCacheHitPct.toFixed(1)),

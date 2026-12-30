@@ -162,39 +162,68 @@ function smooth(t: number): number {
   return t * t * (3 - 2 * t);
 }
 
-function valueNoise3d(x: number, y: number, z: number, seed: number): number {
-  const xi: number = Math.floor(x);
-  const yi: number = Math.floor(y);
-  const zi: number = Math.floor(z);
-  const xf: number = smooth(x - xi);
-  const yf: number = smooth(y - yi);
-  const zf: number = smooth(z - zi);
+const NOISE_DIM: number = 16;
+const NOISE_MASK: number = NOISE_DIM - 1;
+const NOISE_SIZE: number = NOISE_DIM * NOISE_DIM * NOISE_DIM;
 
-  const c000: number = hash3d(xi, yi, zi, seed);
-  const c100: number = hash3d(xi + 1, yi, zi, seed);
-  const c010: number = hash3d(xi, yi + 1, zi, seed);
-  const c110: number = hash3d(xi + 1, yi + 1, zi, seed);
-  const c001: number = hash3d(xi, yi, zi + 1, seed);
-  const c101: number = hash3d(xi + 1, yi, zi + 1, seed);
-  const c011: number = hash3d(xi, yi + 1, zi + 1, seed);
-  const c111: number = hash3d(xi + 1, yi + 1, zi + 1, seed);
-
-  const x00: number = c000 + (c100 - c000) * xf;
-  const x10: number = c010 + (c110 - c010) * xf;
-  const x01: number = c001 + (c101 - c001) * xf;
-  const x11: number = c011 + (c111 - c011) * xf;
-
-  const y0: number = x00 + (x10 - x00) * yf;
-  const y1: number = x01 + (x11 - x01) * yf;
-  return y0 + (y1 - y0) * zf;
+function buildNoiseGrid(seed: number): Float32Array {
+  const grid: Float32Array = new Float32Array(NOISE_SIZE);
+  for (let z = 0; z < NOISE_DIM; z++) {
+    const zOff: number = z << 8;
+    for (let y = 0; y < NOISE_DIM; y++) {
+      const zyOff: number = zOff | (y << 4);
+      for (let x = 0; x < NOISE_DIM; x++) {
+        grid[zyOff | x] = hash3d(x, y, z, seed);
+      }
+    }
+  }
+  return grid;
 }
 
-function fbm3d(x: number, y: number, z: number, seed: number): number {
-  return (
-    valueNoise3d(x, y, z, seed) * 0.62 +
-    valueNoise3d(x * 2.05 + 7.1, y * 2.05 - 3.9, z * 2.05 + 11.3, seed + 29) * 0.28 +
-    valueNoise3d(x * 4.1 - 2.3, y * 4.1 + 5.7, z * 4.1 - 8.2, seed + 71) * 0.1
-  );
+function sampleNoise3d(grid: Float32Array, x: number, y: number, z: number): number {
+  const xfRaw: number = x + 64;
+  const yfRaw: number = y + 64;
+  const zfRaw: number = z + 64;
+  const x0: number = xfRaw >= 0 ? (xfRaw | 0) : Math.floor(xfRaw);
+  const y0: number = yfRaw >= 0 ? (yfRaw | 0) : Math.floor(yfRaw);
+  const z0: number = zfRaw >= 0 ? (zfRaw | 0) : Math.floor(zfRaw);
+  const xi0: number = x0 & NOISE_MASK;
+  const yi0: number = y0 & NOISE_MASK;
+  const zi0: number = z0 & NOISE_MASK;
+  const xi1: number = (xi0 + 1) & NOISE_MASK;
+  const yi1: number = (yi0 + 1) & NOISE_MASK;
+  const zi1: number = (zi0 + 1) & NOISE_MASK;
+  const fx: number = smooth(xfRaw - x0);
+  const fy: number = smooth(yfRaw - y0);
+  const fz: number = smooth(zfRaw - z0);
+
+  const z0Off: number = zi0 << 8;
+  const z1Off: number = zi1 << 8;
+  const y0Off: number = yi0 << 4;
+  const y1Off: number = yi1 << 4;
+
+  const c000: number = grid[z0Off | y0Off | xi0];
+  const c100: number = grid[z0Off | y0Off | xi1];
+  const c010: number = grid[z0Off | y1Off | xi0];
+  const c110: number = grid[z0Off | y1Off | xi1];
+  const c001: number = grid[z1Off | y0Off | xi0];
+  const c101: number = grid[z1Off | y0Off | xi1];
+  const c011: number = grid[z1Off | y1Off | xi0];
+  const c111: number = grid[z1Off | y1Off | xi1];
+
+  const x00: number = c000 + (c100 - c000) * fx;
+  const x10: number = c010 + (c110 - c010) * fx;
+  const x01: number = c001 + (c101 - c001) * fx;
+  const x11: number = c011 + (c111 - c011) * fx;
+  const y0v: number = x00 + (x10 - x00) * fy;
+  const y1v: number = x01 + (x11 - x01) * fy;
+  return y0v + (y1v - y0v) * fz;
+}
+
+function fastFbm(grid: Float32Array, x: number, y: number, z: number, ox: number, oy: number, oz: number): number {
+  const n1: number = sampleNoise3d(grid, x + ox, y + oy, z + oz);
+  const n2: number = sampleNoise3d(grid, x * 2.05 + ox + 5.7, y * 2.05 + oy - 3.3, z * 2.05 + oz + 9.1);
+  return n1 * 0.68 + n2 * 0.32;
 }
 
 const B64_CHARS: string = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -248,7 +277,7 @@ export class PlanetPixelBody {
   readonly mineralDensityLevel: number;
 
   readonly materialGrid: Uint8Array = new Uint8Array(VOXEL_COUNT);
-  readonly initialSolidIndices: Int32Array;
+  initialSolidIndices: Int32Array = new Int32Array(0);
   readonly hpGrid: Float32Array = new Float32Array(VOXEL_COUNT);
   readonly maxHpGrid: Float32Array = new Float32Array(VOXEL_COUNT);
   readonly goldWeightGrid: Float32Array = new Float32Array(VOXEL_COUNT);
@@ -287,58 +316,94 @@ export class PlanetPixelBody {
   private rngState: number;
   private candidateIndices: Int32Array = new Int32Array(32768);
   private candidateDists: Float32Array = new Float32Array(32768);
-  private solidList: number[] = [];
 
-  constructor(config: PlanetConfig, mineralDensityLevel: number = 0) {
+  // Incremental generation scratch state
+  private genNoiseGrid: Float32Array | null = null;
+  private genSolidBuf: Int32Array | null = null;
+  private genSolidCount: number = 0;
+  private genRawHpSum: number = 0;
+  private genRawGoldSum: number = 0;
+  private genNextZ: number = 2;
+  private genDone: boolean = false;
+
+  constructor(config: PlanetConfig, mineralDensityLevel: number = 0, deferGenerate: boolean = false) {
     this.config = config;
     this.mineralDensityLevel = Math.min(15, Math.max(0, Math.floor(mineralDensityLevel)));
     this.rngState = (config.seed >>> 0) || 1234567;
     this.normalizeQuaternion();
     this.updateRotationMatrix();
     this.angVelY = config.baseSpinSpeed;
-    this.generate();
-    this.initialSolidIndices = Int32Array.from(this.solidList);
-    this.solidList = [];
-    this.initWeakpoints();
+    this.initGenerationState();
+    if (!deferGenerate) {
+      this.stepGeneration(VOXEL_DIM);
+    }
   }
 
-  private nextRand(): number {
-    let x: number = this.rngState | 0;
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    this.rngState = x >>> 0;
-    return this.rngState / 4294967296;
-  }
-
-  private generate(): void {
+  private initGenerationState(): void {
     const seed: number = this.config.seed & 0xffff;
-    const biomeIdx: number = this.config.index % 5;
-    const dLv: number = this.mineralDensityLevel;
-    let rawHpSum: number = 0;
-    let rawGoldSum: number = 0;
+    this.genNoiseGrid = buildNoiseGrid(seed + 13);
+    this.genSolidBuf = new Int32Array(112000);
+    this.genSolidCount = 0;
+    this.genRawHpSum = 0;
+    this.genRawGoldSum = 0;
     this.initialTotalVoxels = 0;
     this.initialCoreVoxels = 0;
-    this.solidList = [];
+    this.genNextZ = 2;
+    this.genDone = false;
+  }
 
-    const deepThresh: number = 0.705 - 0.0065 * dLv;
-    const midThresh: number = 0.685 - 0.0065 * dLv;
-    const surfThresh: number = 0.755 - 0.0045 * dLv;
+  isGenerationComplete(): boolean {
+    return this.genDone;
+  }
 
-    for (let z = 0; z < VOXEL_DIM; z++) {
+  getGenerationProgress(): number {
+    if (this.genDone) {
+      return 1;
+    }
+    const span: number = 60; // z = 2..61
+    return Math.max(0, Math.min(1, (this.genNextZ - 2) / span));
+  }
+
+  stepGeneration(zSlices: number): boolean {
+    if (this.genDone) {
+      return true;
+    }
+    const grid: Float32Array = this.genNoiseGrid!;
+    const solidBuf: Int32Array = this.genSolidBuf!;
+    const biomeIdx: number = this.config.index % 5;
+    const dLv: number = this.mineralDensityLevel;
+
+    const deepThresh: number = 0.695 - 0.0065 * dLv;
+    const midThresh: number = 0.675 - 0.0065 * dLv;
+    const surfThresh: number = 0.742 - 0.0045 * dLv;
+    const maxZ: number = Math.min(62, this.genNextZ + Math.max(1, Math.floor(zSlices)));
+
+    for (let z = this.genNextZ; z < maxZ; z++) {
       const dz: number = z - VOXEL_HALF + 0.5;
-      for (let y = 0; y < VOXEL_DIM; y++) {
+      const dz2: number = dz * dz;
+      const zOff: number = z << 12;
+      for (let y = 2; y < 62; y++) {
         const dy: number = y - VOXEL_HALF + 0.5;
-        for (let x = 0; x < VOXEL_DIM; x++) {
+        const dyz2: number = dy * dy + dz2;
+        if (dyz2 > 905) {
+          continue;
+        }
+        const zyOff: number = zOff | (y << 6);
+        for (let x = 2; x < 62; x++) {
           const dx: number = x - VOXEL_HALF + 0.5;
-          const r: number = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          const idx: number = voxelIndex(x, y, z);
+          const r2: number = dx * dx + dyz2;
+          if (r2 > 905) {
+            continue;
+          }
+          const r: number = Math.sqrt(r2);
+          const idx: number = zyOff | x;
 
-          const surfNoise: number = (fbm3d(dx * 0.14, dy * 0.14, dz * 0.14, seed + 13) - 0.5) * 1.4;
-          const outerR: number = PLANET_VOXEL_RADIUS + (r > 24 ? surfNoise : 0);
+          // Compute surface noise ONLY in the thin outer shell (r > 27.5)
+          const outerR: number = r2 > 756
+            ? PLANET_VOXEL_RADIUS + (fastFbm(grid, dx * 0.14, dy * 0.14, dz * 0.14, 0, 0, 0) - 0.5) * 1.4
+            : PLANET_VOXEL_RADIUS;
 
           if (r > outerR) {
-            this.materialGrid[idx] = MAT_VACUUM;
             continue;
           }
 
@@ -347,16 +412,16 @@ export class PlanetPixelBody {
           let goldWeight: number = 1.0;
 
           if (r <= CORE_VOXEL_RADIUS) {
-            const cn: number = fbm3d(dx * 0.25, dy * 0.25, dz * 0.25, seed + 701);
+            const cn: number = sampleNoise3d(grid, dx * 0.25 + 3.1, dy * 0.25 + 7.4, dz * 0.25 + 1.9);
             mat = r < 4.5 || cn > 0.52 ? MAT_CORE_A : MAT_CORE_B;
             hpWeight = 2.20;
             goldWeight = 4.50;
             this.initialCoreVoxels += 1;
           } else if (r <= MANTLE_VOXEL_RADIUS) {
-            const mn: number = fbm3d(dx * 0.2, dy * 0.2, dz * 0.2, seed + 401);
-            const deepVein: number = fbm3d(dx * 0.21 - 4.2, dy * 0.21 + 2.9, dz * 0.21 - 1.3, seed + 887);
+            const mn: number = fastFbm(grid, dx * 0.2, dy * 0.2, dz * 0.2, 11.3, 2.7, 5.1);
+            const deepVein: number = sampleNoise3d(grid, dx * 0.21 - 4.2, dy * 0.21 + 2.9, dz * 0.21 - 1.3);
             if (deepVein > deepThresh) {
-              mat = MAT_GEM_B; // Restrained deep crystal cluster inside mantle
+              mat = MAT_GEM_B;
               hpWeight = 1.60;
               goldWeight = 4.60;
             } else {
@@ -365,23 +430,22 @@ export class PlanetPixelBody {
               goldWeight = 1.95;
             }
           } else if (r <= CRUST_INNER_RADIUS) {
-            const rockN: number = fbm3d(dx * 0.18, dy * 0.18, dz * 0.18, seed + 211);
-            const pocketN: number = fbm3d(dx * 0.19 + 3.1, dy * 0.19 - 2.4, dz * 0.19 + 1.7, seed + 557);
+            const rockN: number = fastFbm(grid, dx * 0.18, dy * 0.18, dz * 0.18, 6.4, -3.2, 8.8);
+            const pocketN: number = sampleNoise3d(grid, dx * 0.19 + 3.1, dy * 0.19 - 2.4, dz * 0.19 + 1.7);
             if (pocketN > midThresh) {
-              mat = rockN > 0.48 ? MAT_GEM_B : MAT_GEM_A; // Coherent mid-crust mineral pocket
+              mat = rockN > 0.48 ? MAT_GEM_B : MAT_GEM_A;
               hpWeight = 1.25;
               goldWeight = 3.40;
             } else {
               const strata: number = Math.floor((r + rockN * 3.2) / 3.0) % 2;
-              mat = strata === 0 ? MAT_ROCK_A : MAT_ROCK_B; // Common Host Rock (boosted by rockRefining!)
+              mat = strata === 0 ? MAT_ROCK_A : MAT_ROCK_B;
               hpWeight = 1.15;
               goldWeight = 0.62;
             }
           } else {
-            // CLEAN 3D PLANET EXTERIOR: compute biome FIRST so oceans & ice caps stay pristine!
             const latAbs: number = Math.abs(dy) / Math.max(0.01, r);
-            const contN: number = fbm3d(dx * 0.115, dy * 0.115, dz * 0.115, seed + 97);
-            const detailN: number = fbm3d(dx * 0.27, dy * 0.27, dz * 0.27, seed + 173);
+            const contN: number = fastFbm(grid, dx * 0.115, dy * 0.115, dz * 0.115, 2.2, 5.9, -4.1);
+            const detailN: number = sampleNoise3d(grid, dx * 0.27 - 7.3, dy * 0.27 + 1.4, dz * 0.27 + 6.6);
 
             if (biomeIdx === 0) {
               if (latAbs > 0.8 + (contN - 0.5) * 0.18) {
@@ -427,10 +491,9 @@ export class PlanetPixelBody {
               }
             }
 
-            // Allow restrained coherent crystal outcrops ONLY on continental land
             const isLand: boolean = mat === MAT_TOPSOIL_A || mat === MAT_TOPSOIL_B;
             if (isLand && r > CRUST_INNER_RADIUS + 1.4) {
-              const outcropN: number = fbm3d(dx * 0.175 - 5.4, dy * 0.175 + 3.8, dz * 0.175 + 2.1, seed + 613);
+              const outcropN: number = fastFbm(grid, dx * 0.175, dy * 0.175, dz * 0.175, -5.4, 3.8, 2.1);
               if (outcropN > surfThresh) {
                 mat = detailN > 0.52 ? MAT_GEM_A : MAT_GEM_B;
                 hpWeight = 0.95;
@@ -454,25 +517,41 @@ export class PlanetPixelBody {
           this.materialGrid[idx] = mat;
           this.hpGrid[idx] = hpWeight;
           this.goldWeightGrid[idx] = goldWeight;
-          rawHpSum += hpWeight;
-          rawGoldSum += goldWeight;
+          this.genRawHpSum += hpWeight;
+          this.genRawGoldSum += goldWeight;
+          if (this.genSolidCount < solidBuf.length) {
+            solidBuf[this.genSolidCount] = idx;
+          }
+          this.genSolidCount += 1;
           this.initialTotalVoxels += 1;
-          this.solidList.push(idx);
         }
       }
     }
+
+    this.genNextZ = maxZ;
+    if (this.genNextZ >= 62) {
+      this.finalizeGeneration();
+      return true;
+    }
+    return false;
+  }
+
+  private finalizeGeneration(): void {
+    const solidBuf: Int32Array = this.genSolidBuf!;
+    const count: number = Math.min(this.genSolidCount, solidBuf.length);
+    this.initialSolidIndices = solidBuf.slice(0, count);
 
     const coreRatio: number = this.config.coreBonusRatio;
     this.totalPixelGoldPool = this.config.totalGold / (1 + coreRatio);
     this.coreBonusGold = this.config.totalGold - this.totalPixelGoldPool;
 
-    const hpScale: number = rawHpSum > 0 ? this.config.totalHp / rawHpSum : 1;
-    const goldScale: number = rawGoldSum > 0 ? this.totalPixelGoldPool / rawGoldSum : 1;
+    const hpScale: number = this.genRawHpSum > 0 ? this.config.totalHp / this.genRawHpSum : 1;
+    const goldScale: number = this.genRawGoldSum > 0 ? this.totalPixelGoldPool / this.genRawGoldSum : 1;
 
     this.remainingHp = 0;
     this.remainingPixelGold = 0;
-    for (let i = 0; i < this.solidList.length; i++) {
-      const idx: number = this.solidList[i];
+    for (let i = 0; i < count; i++) {
+      const idx: number = this.initialSolidIndices[i];
       const hp: number = this.hpGrid[idx] * hpScale;
       this.hpGrid[idx] = hp;
       this.maxHpGrid[idx] = hp;
@@ -484,7 +563,20 @@ export class PlanetPixelBody {
 
     this.aliveTotalVoxels = this.initialTotalVoxels;
     this.aliveCoreVoxels = this.initialCoreVoxels;
+    this.genNoiseGrid = null;
+    this.genSolidBuf = null;
+    this.genDone = true;
     this.dirtyVersion += 1;
+    this.initWeakpoints();
+  }
+
+  private nextRand(): number {
+    let x: number = this.rngState | 0;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    this.rngState = x >>> 0;
+    return this.rngState / 4294967296;
   }
 
   /**
@@ -1487,6 +1579,7 @@ export class PlanetPixelBody {
               goldValue: g
             });
             result.goldValue += g;
+            result.voxelsRemoved += 1;
             if (isMineralClass(mat, this.config.index % 5)) {
               result.mineralGoldValue += g;
               result.mineralVoxelsRemoved += 1;
