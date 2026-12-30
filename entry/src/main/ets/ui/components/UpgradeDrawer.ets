@@ -94,7 +94,7 @@ export struct UpgradeDrawer {
           } else if (this.activeTab === 1) {
             ForEach(this.visibleFacilities(), (item: HudFacilityItem) => {
               this.FacilityRow(item)
-            }, (item: HudFacilityItem) => `${item.id}_${item.level}_${item.unlocked ? 1 : 0}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}_${item.visualCount}_${item.milestoneTier}_${item.prereqLabel}_${Math.round(item.dps * 10)}`)
+            }, (item: HudFacilityItem) => `${item.id}_${item.level}_${item.unlocked ? 1 : 0}_${item.prereqMet ? 1 : 0}_${item.canAfford1 ? 1 : 0}_${item.canAfford10 ? 1 : 0}_${item.visualCount}_${item.milestoneTier}_${item.prereqLabel}_${BigNum.formatNumber(item.dps)}`)
           } else if (this.activeTab === 2) {
             if (this.visibleUpgrades('firepower').length > 0) {
               Text('火力与弹道')
