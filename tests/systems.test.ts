@@ -556,8 +556,8 @@ describe('Core gameplay systems (v6.0)', () => {
     expect(putCount).toBe(1);
     expect(drawArgCounts).toEqual([5]);
     expect(lastImage).not.toBeNull();
-    expect(lastImage!.width).toBe(104);
-    expect(lastImage!.height).toBe(104);
+    expect(lastImage!.width).toBe(128);
+    expect(lastImage!.height).toBe(128);
     let opaqueCount = 0;
     for (let i = 3; i < lastImage!.data.length; i += 4) {
       if (lastImage!.data[i] === 255) opaqueCount += 1;

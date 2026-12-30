@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HudSnapshot } from '@core/model/GameState';
+import { PlanetPixelBody } from '@core/model/PlanetPixelBody';
 import { GameEngine } from '@core/simulation/GameEngine';
 import { PlanetLightingCache } from '@render/PlanetLightingCache';
 import { getQualityProfile } from '@render/RenderQuality';
@@ -252,28 +253,28 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     unsub();
   });
 
-  it('maintains strong 3D spherical terminator contrast, Nyquist-safe resolution tiers, crater depth relief, and smooth rotation', () => {
-    expect(getQualityProfile('high').planetRenderSize).toBe(128);
-    expect(getQualityProfile('balanced').planetRenderSize).toBe(104);
-    expect(getQualityProfile('performance').planetRenderSize).toBe(88);
+  it('maintains strong 3D spherical terminator contrast, integer-resonant resolution tiers, crater depth relief, and smooth rotation', () => {
+    expect(getQualityProfile('high').planetRenderSize).toBe(176);
+    expect(getQualityProfile('balanced').planetRenderSize).toBe(128);
+    expect(getQualityProfile('performance').planetRenderSize).toBe(120);
 
     const mock = createMockCanvasFactory();
     const cache = new PlanetLightingCache(mock.factory);
     const engine = new GameEngine(undefined, 777);
 
-    // Render intact sphere at default 104x104
+    // Render intact sphere at default 128x128
     cache.renderLitRotatedPlanet(mock.mainCtx, engine.planet, 200, 200, 120, 0.0, 0, 0);
     const intact = mock.getLastImage()!;
-    expect(intact.width).toBe(104);
-    expect(intact.height).toBe(104);
+    expect(intact.width).toBe(128);
+    expect(intact.height).toBe(128);
     const intactSnapshot: IImageData = {
       width: intact.width,
       height: intact.height,
       data: new Uint8ClampedArray(intact.data)
     };
 
-    const sunlitLuma = meanRegionLuma(intactSnapshot, 22, 22, 44, 44);
-    const shadowLuma = meanRegionLuma(intactSnapshot, 60, 60, 82, 82);
+    const sunlitLuma = meanRegionLuma(intactSnapshot, 27, 27, 54, 54);
+    const shadowLuma = meanRegionLuma(intactSnapshot, 74, 74, 101, 101);
     expect(sunlitLuma).toBeGreaterThan(0);
     expect(shadowLuma).toBeGreaterThan(0);
     expect(sunlitLuma / shadowLuma).toBeGreaterThanOrEqual(1.55);
@@ -291,7 +292,7 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     };
 
     // Measure luminance inside front-center crater region vs intact sunlit crust
-    const craterRegion = { x0: 42, y0: 42, x1: 62, y1: 62 };
+    const craterRegion = { x0: 52, y0: 52, x1: 76, y1: 76 };
     let diffPixels = 0;
     let minCraterLuma = 999;
     let maxCraterLuma = 0;
@@ -311,7 +312,7 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     expect(maxCraterLuma - minCraterLuma).toBeGreaterThan(35);
 
     // Verify rotation actually re-rasterizes changed pixels while keeping global luminance stable
-    const beforeMean = meanRegionLuma(carvedSnapshot, 0, 0, 103, 103);
+    const beforeMean = meanRegionLuma(carvedSnapshot, 0, 0, 127, 127);
     engine.planet.applyTrackballDrag(4, 2, 120);
     cache.renderLitRotatedPlanet(mock.mainCtx, engine.planet, 200, 200, 120, 0.10, 0, 0);
     const rotated = mock.getLastImage()!;
@@ -326,20 +327,20 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
       }
     }
     expect(changedPixels).toBeGreaterThan(20);
-    const afterMean = meanRegionLuma(rotated, 0, 0, 103, 103);
+    const afterMean = meanRegionLuma(rotated, 0, 0, 127, 127);
     expect(beforeMean).toBeGreaterThan(0);
     expect(afterMean).toBeGreaterThan(0);
     expect(Math.abs(afterMean - beforeMean) / beforeMean).toBeLessThan(0.12);
   });
 
-  it('prevents 1-3px voxel jumping across smooth rotation and clears all 4 RGBA channels on vacuum pixels', () => {
+  it('uses razor-sharp nearest-neighbor blit, clears all 4 RGBA channels on vacuum, and keeps voxel width stable without 1-3px jumping', () => {
     const mock = createMockCanvasFactory();
     const cache = new PlanetLightingCache(mock.factory);
     const engine = new GameEngine(undefined, 777);
 
     // Paint a uniform dark slate-blue rock shell around a single screen-center mint-cyan core marker voxel (MAT_CORE_A = 9)
     const body = engine.planet;
-    const hit = body.raycastScreen(52, 52, 52, 52, (52 * 29) / (29 + 0.9))!;
+    const hit = body.raycastScreen(64, 64, 64, 64, (64 * 29) / (29 + 0.9))!;
     const mx = Math.round(hit.vx);
     const my = Math.round(hit.vy);
     const mz = Math.round(hit.vz);
@@ -363,11 +364,35 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     body.materialGrid[markerIdx] = 9; // MAT_CORE_A high-contrast mint-cyan voxel
     body.dirtyVersion += 1;
 
-    // Confirm planet blit enables smoothing during drawImage while restoring caller's false state
+    // Confirm planet blit disables smoothing (razor-sharp pixel art) while restoring caller's true state
+    mock.mainCtx.imageSmoothingEnabled = true;
     cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, 0.0, 0, 0);
-    expect(mock.getSmoothingDuringDraw()).toBe(true);
-    expect(mock.mainCtx.imageSmoothingEnabled).toBe(false);
+    expect(mock.getSmoothingDuringDraw()).toBe(false);
+    expect(mock.mainCtx.imageSmoothingEnabled).toBe(true);
     const firstImg = mock.getLastImage()!;
+
+    // Anti-blur regression guard: marker voxel has crisp unblended peak green and zero wide halo
+    const p0 = body.localToWorld3D(mx, my, mz, 64, 64, (64 * 29) / (29 + 0.9));
+    const cx0 = Math.round(p0.x);
+    const cy0 = Math.round(p0.y);
+    let peakGreen = 0;
+    let crispCorePixels = 0;
+    let intermediateHaloPixels = 0;
+    for (let y = cy0 - 5; y <= cy0 + 5; y++) {
+      for (let x = cx0 - 5; x <= cx0 + 5; x++) {
+        const off = (y * firstImg.width + x) * 4;
+        const g = firstImg.data[off + 1];
+        if (g > peakGreen) peakGreen = g;
+        if (g >= 200) {
+          crispCorePixels += 1;
+        } else if (g >= 115) {
+          intermediateHaloPixels += 1;
+        }
+      }
+    }
+    expect(peakGreen).toBeGreaterThanOrEqual(200);
+    expect(crispCorePixels).toBeGreaterThanOrEqual(2);
+    expect(intermediateHaloPixels).toBe(0);
 
     // Seed stale non-zero RGB into the reused ImageData buffer so vacuum clearing cannot pass on zero-init alone
     for (let i = 0; i < firstImg.data.length; i += 4) {
@@ -379,7 +404,7 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, 0.0, 0, 0);
     const clearedImg = mock.getLastImage()!;
 
-    // Verify all transparent vacuum pixels have R=G=B=A=0 (no stale RGB bilinear halos)
+    // Verify all transparent vacuum pixels have R=G=B=A=0
     let vacuumChecked = 0;
     for (let i = 0; i < clearedImg.data.length; i += 4) {
       if (clearedImg.data[i + 3] === 0) {
@@ -391,40 +416,256 @@ describe('Live HUD reactivity, overdrive lifecycle, all button flows, and 3D dep
     }
     expect(vacuumChecked).toBeGreaterThan(500);
 
-    // Rotate 0..45 deg in 12 steps and track exact projected markerEnergy (catches 1->2 and 1->3 jumps)
-    const markerEnergies: number[] = [];
-    for (let step = 0; step < 12; step++) {
-      if (step > 0) {
-        body.applyTrackballDrag(8.2, 0, 120);
+    // Verify zero 1->3px voxel width jumping across 0..45 deg rotation at all 3 integer-resonant tiers
+    const tierChecks = [
+      { size: 120, minW: 2, maxW: 3, maxRatio: 1.5 },
+      { size: 128, minW: 3, maxW: 4, maxRatio: 1.35 },
+      { size: 176, minW: 4, maxW: 5, maxRatio: 1.25 }
+    ];
+    for (const tc of tierChecks) {
+      // Reset orientation to face the front marker voxel cleanly across 0..45 deg
+      body.qx = 0.14;
+      body.qy = 0.25;
+      body.qz = 0;
+      body.qw = 0.958;
+      body.updateRotationMatrix();
+      cache.setRenderSize(tc.size);
+      expect(cache.getRenderSize()).toBe(tc.size);
+      const half = tc.size * 0.5;
+      const projR = (half * 29) / (29 + 0.9);
+      let obsMinW = 999;
+      let obsMaxW = 0;
+
+      for (let step = 0; step < 12; step++) {
+        if (step > 0) {
+          body.applyTrackballDrag(8.2, 0, 120);
+        }
+        body.dirtyVersion += 1;
+        cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, step * 0.02, 0, 0);
+        const img = mock.getLastImage()!;
+        const p = body.localToWorld3D(mx, my, mz, half, half, projR);
+        const cx = Math.round(p.x);
+        const cy = Math.round(p.y);
+        let minX = 999;
+        let maxX = -1;
+        for (let y = Math.max(0, cy - 5); y <= Math.min(img.height - 1, cy + 5); y++) {
+          for (let x = Math.max(0, cx - 5); x <= Math.min(img.width - 1, cx + 5); x++) {
+            const off = (y * img.width + x) * 4;
+            if (img.data[off + 3] === 255 && img.data[off + 1] >= 200) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+            }
+          }
+        }
+        expect(maxX).toBeGreaterThanOrEqual(minX);
+        const width = maxX - minX + 1;
+        if (width < obsMinW) obsMinW = width;
+        if (width > obsMaxW) obsMaxW = width;
       }
-      cache.renderLitRotatedPlanet(mock.mainCtx, body, 200, 200, 120, step * 0.02, 0, 0);
-      const img = mock.getLastImage()!;
-      const p = body.localToWorld3D(mx, my, mz, 52, 52, (52 * 29) / (29 + 0.9));
-      const cx = Math.round(p.x);
-      const cy = Math.round(p.y);
-      let markerEnergy = 0;
-      for (let y = Math.max(0, cy - 3); y <= Math.min(img.height - 1, cy + 3); y++) {
-        for (let x = Math.max(0, cx - 3); x <= Math.min(img.width - 1, cx + 3); x++) {
-          const off = (y * img.width + x) * 4;
-          if (img.data[off + 3] === 255) {
-            const gExcess = Math.max(0, img.data[off + 1] - 120);
-            markerEnergy += gExcess / 135;
+      expect(obsMinW).toBeGreaterThanOrEqual(tc.minW);
+      expect(obsMaxW).toBeLessThanOrEqual(tc.maxW);
+      expect(obsMaxW / obsMinW).toBeLessThanOrEqual(tc.maxRatio);
+    }
+  });
+
+  it('keeps 4x4x4 brickOccupancy exact across lifecycle and matches brute-force DDA pixel-for-pixel (including axis-aligned rays)', () => {
+    const engine = new GameEngine(undefined, 909);
+    const body = engine.planet;
+
+    const assertBrickParity = (): void => {
+      const expected = new Uint8Array(16 * 16 * 16);
+      for (let z = 0; z < 64; z++) {
+        const bz = (z >>> 2) << 8;
+        const zOff = z << 12;
+        for (let y = 0; y < 64; y++) {
+          const bzy = bz | ((y >>> 2) << 4);
+          const zyOff = zOff | (y << 6);
+          for (let x = 0; x < 64; x++) {
+            if (body.materialGrid[zyOff | x] !== 0) {
+              expected[bzy | (x >>> 2)] += 1;
+            }
           }
         }
       }
-      expect(markerEnergy).toBeGreaterThan(1.0);
-      markerEnergies.push(markerEnergy);
-    }
+      for (let i = 0; i < expected.length; i++) {
+        expect(body.brickOccupancy[i]).toBe(expected[i]);
+      }
+    };
 
-    let maxEnergyStepRatio = 1;
-    for (let i = 1; i < markerEnergies.length; i++) {
-      const a = markerEnergies[i - 1];
-      const b = markerEnergies[i];
-      const ratio = Math.max(a / b, b / a);
-      if (ratio > maxEnergyStepRatio) {
-        maxEnergyStepRatio = ratio;
+    // 1. After initial generation
+    assertBrickParity();
+
+    // 2. After carving craters + floating cleanup
+    for (let i = 0; i < 4; i++) {
+      const hit = body.raycastInwardLocal(Math.cos(i * 1.1) * 0.45, Math.sin(i * 1.1) * 0.35, 1)!;
+      body.carveAutoDamage3D(hit.x, hit.y, hit.z, 6.0, 20000);
+    }
+    assertBrickParity();
+
+    // 3. Pixel-for-pixel DDA parity: brick-skip vs forced brute-force across identity (axis-aligned) & angled rotations
+    const mockSkip = createMockCanvasFactory();
+    const mockBrute = createMockCanvasFactory();
+    const cacheSkip = new PlanetLightingCache(mockSkip.factory, 128);
+    const cacheBrute = new PlanetLightingCache(mockBrute.factory, 128);
+    const savedBricks = new Uint8Array(body.brickOccupancy);
+
+    const rotations: Array<[number, number, number, number]> = [
+      [0, 0, 0, 1], // Identity: pure axis-aligned rays (tDeltaX = tDeltaY = 1e9!)
+      [0.2, 0.35, -0.1, 0.91],
+      [0.0, 0.3826834, 0.0, 0.9238795], // Exact 45 deg diagonal around Y
+      [0.2798481, 0.3647052, -0.1159169, 0.8804762], // Oblique corner angle
+      [-0.45, 0.15, 0.25, 0.845]
+    ];
+    for (const [qx, qy, qz, qw] of rotations) {
+      const len = Math.sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+      body.qx = qx / len;
+      body.qy = qy / len;
+      body.qz = qz / len;
+      body.qw = qw / len;
+      body.updateRotationMatrix();
+      body.dirtyVersion += 1;
+
+      body.brickOccupancy.set(savedBricks);
+      cacheSkip.renderLitRotatedPlanet(mockSkip.mainCtx, body, 200, 200, 120, 1.0, 0, 0);
+      const skipSnap = new Uint8ClampedArray(mockSkip.getLastImage()!.data);
+
+      body.brickOccupancy.fill(1); // force brute-force DDA (never skips empty bricks)
+      body.dirtyVersion += 1;
+      cacheBrute.renderLitRotatedPlanet(mockBrute.mainCtx, body, 200, 200, 120, 1.0, 0, 0);
+      const bruteSnap = mockBrute.getLastImage()!.data;
+
+      body.brickOccupancy.set(savedBricks);
+      expect(skipSnap.length).toBe(bruteSnap.length);
+      for (let i = 0; i < skipSnap.length; i++) {
+        if (skipSnap[i] !== bruteSnap[i]) {
+          throw new Error(`Brick-skip mismatch at byte ${i} (rot=${qx},${qy},${qz},${qw}): skip=${skipSnap[i]} brute=${bruteSnap[i]}`);
+        }
       }
     }
-    expect(maxEnergyStepRatio).toBeLessThanOrEqual(1.45);
+
+    // 3b. Deterministic <1e-4 grazing-boundary regression:
+    // Analytically solve 3D quaternions so pixel (72, 80) at 128x128 exits an empty 4x4x4 brick
+    // within < 4e-5 voxels of an adjacent voxel boundary (where a +1e-4 forward bias crosses the boundary!).
+    const grazeCases: Array<{
+      name: string;
+      voxel: [number, number, number];
+      exitPoint: [number, number, number];
+      axis: 'x' | 'y';
+      boundaryVal: number;
+    }> = [
+      {
+        name: 'interior x=32 brick exit grazing y=32 into (32, 31, 52)',
+        voxel: [32, 31, 52],
+        exitPoint: [32, 31.99997, 52.5],
+        axis: 'x',
+        boundaryVal: 32
+      },
+      {
+        name: 'outer empty brick y=60..63 exit grazing x=32 into (31, 59, 32)',
+        voxel: [31, 59, 32],
+        exitPoint: [31.999995, 60.0, 32.5],
+        axis: 'y',
+        boundaryVal: 32
+      }
+    ];
+    const gBoundR = 29 + 0.9;
+    const gInvScale = gBoundR / 64;
+    const gPx = 72;
+    const gPy = 80;
+    const gSx = (gPx - 63.5) * gInvScale;
+    const gSy = (gPy - 63.5) * gInvScale;
+
+    for (const gc of grazeCases) {
+      const grazeBody = new PlanetPixelBody(body.config);
+      grazeBody.materialGrid.fill(0);
+      grazeBody.hpGrid.fill(0);
+      grazeBody.maxHpGrid.fill(0);
+      const [vx, vy, vz] = gc.voxel;
+      const vIdx = (vz << 12) | (vy << 6) | vx;
+      grazeBody.materialGrid[vIdx] = 9; // MAT_CORE_A
+      grazeBody.hpGrid[vIdx] = 10;
+      grazeBody.maxHpGrid[vIdx] = 10;
+
+      // Exercise rebuildBrickOccupancy() from zeroed state
+      grazeBody.brickOccupancy.fill(0);
+      grazeBody.rebuildBrickOccupancy();
+      expect(grazeBody.brickOccupancy[((vz >>> 2) << 8) | ((vy >>> 2) << 4) | (vx >>> 2)]).toBe(1);
+      const grazeBricks = new Uint8Array(grazeBody.brickOccupancy);
+
+      // Compute quaternion rotating local exit-point direction onto world ray (gSx, gSy, gSz)
+      const rx = gc.exitPoint[0] - 32;
+      const ry = gc.exitPoint[1] - 32;
+      const rz = gc.exitPoint[2] - 32;
+      const normP = Math.sqrt(rx * rx + ry * ry + rz * rz);
+      const gSz = Math.sqrt(normP * normP - gSx * gSx - gSy * gSy);
+      const ux = rx / normP, uy = ry / normP, uz = rz / normP;
+      const vwx = gSx / normP, vwy = gSy / normP, vwz = gSz / normP;
+      const cx = uy * vwz - uz * vwy;
+      const cy = uz * vwx - ux * vwz;
+      const cz = ux * vwy - uy * vwx;
+      const dot = ux * vwx + uy * vwy + uz * vwz;
+      const qLen = Math.sqrt(cx * cx + cy * cy + cz * cz + (1 + dot) * (1 + dot));
+      grazeBody.qx = cx / qLen;
+      grazeBody.qy = cy / qLen;
+      grazeBody.qz = cz / qLen;
+      grazeBody.qw = (1 + dot) / qLen;
+      grazeBody.updateRotationMatrix();
+      grazeBody.dirtyVersion += 1;
+
+      // Confirm mathematically that this exact pixel ray grazes within < 1e-4 and +1e-4 crosses the boundary
+      const m = grazeBody.rotMat;
+      const rdx = -m[6], rdy = -m[7];
+      const szStart = Math.sqrt(gBoundR * gBoundR - gSx * gSx - gSy * gSy);
+      const ox = m[0] * gSx + m[3] * gSy + m[6] * szStart + 32;
+      const oy = m[1] * gSx + m[4] * gSy + m[7] * szStart + 32;
+      if (gc.axis === 'x') {
+        const tExit = (gc.exitPoint[0] - ox) / rdx;
+        const yAt = oy + rdy * tExit;
+        expect(yAt).toBeLessThan(gc.boundaryVal);
+        expect(gc.boundaryVal - yAt).toBeLessThan(1e-4);
+        expect(yAt + rdy * 1e-4).toBeGreaterThan(gc.boundaryVal);
+      } else {
+        const tExit = (gc.exitPoint[1] - oy) / rdy;
+        const xAt = ox + rdx * tExit;
+        expect(xAt).toBeLessThan(gc.boundaryVal);
+        expect(gc.boundaryVal - xAt).toBeLessThan(1e-4);
+        expect(xAt + rdx * 1e-4).toBeGreaterThan(gc.boundaryVal);
+      }
+
+      grazeBody.brickOccupancy.set(grazeBricks);
+      cacheSkip.renderLitRotatedPlanet(mockSkip.mainCtx, grazeBody, 200, 200, 120, 0.5, 0, 0);
+      const skipSnap = new Uint8ClampedArray(mockSkip.getLastImage()!.data);
+
+      grazeBody.brickOccupancy.fill(1);
+      grazeBody.dirtyVersion += 1;
+      cacheBrute.renderLitRotatedPlanet(mockBrute.mainCtx, grazeBody, 200, 200, 120, 0.5, 0, 0);
+      const bruteSnap = mockBrute.getLastImage()!.data;
+
+      const pxOff = (gPy * 128 + gPx) * 4;
+      expect(bruteSnap[pxOff + 3], `${gc.name}: brute-force ray must hit target voxel`).toBe(255);
+      expect(skipSnap[pxOff + 3], `${gc.name}: brick-skip ray must hit target voxel`).toBe(255);
+      expect(skipSnap).toEqual(bruteSnap);
+    }
+
+    // 4. After RLE export -> fresh planet import
+    const rle = body.exportCarvedMaskRle();
+    const restored = new PlanetPixelBody(body.config);
+    restored.applyCarvedMaskRle(rle);
+    for (let i = 0; i < body.brickOccupancy.length; i++) {
+      expect(restored.brickOccupancy[i]).toBe(body.brickOccupancy[i]);
+    }
+
+    // 4b. Verify rebuildBrickOccupancy() restores exact counts from corrupted/zeroed state
+    restored.brickOccupancy.fill(0);
+    restored.rebuildBrickOccupancy();
+    for (let i = 0; i < body.brickOccupancy.length; i++) {
+      expect(restored.brickOccupancy[i]).toBe(body.brickOccupancy[i]);
+    }
+
+    // 5. After shatterAllRemaining -> all bricks zero
+    body.shatterAllRemaining('total_75');
+    for (let i = 0; i < body.brickOccupancy.length; i++) {
+      expect(body.brickOccupancy[i]).toBe(0);
+    }
   });
 });

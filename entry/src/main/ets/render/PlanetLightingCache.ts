@@ -14,7 +14,7 @@ import {
 } from '../core/model/PlanetPixelBody';
 import { ICanvas2D, IImageData, IOffscreenCanvas, OffscreenCanvasFactory } from './RenderTypes';
 
-const DEFAULT_RENDER_SIZE: number = 104;
+const DEFAULT_RENDER_SIZE: number = 128;
 const BOUND_R: number = PLANET_VOXEL_RADIUS + 0.9;
 const SIN_LUT_SIZE: number = 64;
 const SIN_LUT_MASK: number = SIN_LUT_SIZE - 1;
@@ -24,9 +24,10 @@ for (let i = 0; i < SIN_LUT_SIZE; i++) {
 }
 
 /**
- * Nyquist-safe adaptive 3D Voxel DDA Raycaster rendering a rotatable 64x64x64 planet
- * with sub-voxel face-coverage anti-aliasing, continuous world-space radial normals & depth,
- * four-channel vacuum clearing, and smooth GPU blitting (eliminating 1-3px rotation jumping).
+ * Razor-sharp 3D Voxel DDA Raycaster rendering a rotatable 64x64x64 planet with integer-resonant
+ * resolution tiers (>= 2 px/voxel to eliminate 1px slivers), 4x4x4 hierarchical brick-occupancy
+ * skipping, continuous world-space radial normals & depth, four-channel vacuum clearing, and
+ * crisp nearest-neighbor blitting.
  */
 export class PlanetLightingCache {
   private readonly createCanvas: OffscreenCanvasFactory;
@@ -47,7 +48,7 @@ export class PlanetLightingCache {
 
   constructor(createCanvas: OffscreenCanvasFactory, initialRenderSize: number = DEFAULT_RENDER_SIZE) {
     this.createCanvas = createCanvas;
-    this.renderSize = Math.max(48, Math.min(160, Math.round(initialRenderSize)));
+    this.renderSize = Math.max(48, Math.min(208, Math.round(initialRenderSize)));
     this.frameCanvas = this.createCanvas(this.renderSize, this.renderSize);
     this.frameCtx = this.frameCanvas.getContext2D();
     this.frameCtx.imageSmoothingEnabled = false;
@@ -58,7 +59,7 @@ export class PlanetLightingCache {
   }
 
   setRenderSize(size: number): void {
-    const clamped: number = Math.max(48, Math.min(160, Math.round(size)));
+    const clamped: number = Math.max(48, Math.min(208, Math.round(size)));
     if (clamped === this.renderSize) {
       return;
     }
@@ -188,29 +189,17 @@ export class PlanetLightingCache {
       const fnzFaceY: number = -stepY * m7;
       const fnzFaceZ: number = -stepZ * m8;
 
-      // Sub-voxel face-coverage AA half-width in local voxel units (scaled to pixel footprint)
-      const aaHalf: number = Math.min(0.42, invScaleX * 0.50);
-      const invTwoAa: number = 0.5 / aaHalf;
-      const oneMinusAa: number = 1 - aaHalf;
-      const stepYStride: number = stepY << 6;
-      const stepZStride: number = stepZ << 12;
+      const bricks: Uint8Array = body.brickOccupancy;
+      pixels.fill(0);
 
       for (let py = 0; py < hCount; py++) {
         const sy: number = (py - halfH + 0.5) * invScaleY;
         const sy2: number = sy * sy;
-        const rowBase: number = py * wCount * 4;
-
         if (sy2 > rMax2) {
-          for (let px = 0; px < wCount; px++) {
-            const zOff: number = rowBase + px * 4;
-            pixels[zOff] = 0;
-            pixels[zOff + 1] = 0;
-            pixels[zOff + 2] = 0;
-            pixels[zOff + 3] = 0;
-          }
           continue;
         }
 
+        const rowBase: number = py * wCount * 4;
         const rowOx: number = m3 * sy + VOXEL_HALF;
         const rowOy: number = m4 * sy + VOXEL_HALF;
         const rowOz: number = m5 * sy + VOXEL_HALF;
@@ -219,30 +208,10 @@ export class PlanetLightingCache {
         const pxStart: number = Math.max(0, Math.floor(halfW - halfSpanPx));
         const pxEnd: number = Math.min(wCount - 1, Math.ceil(halfW + halfSpanPx));
 
-        for (let px = 0; px < pxStart; px++) {
-          const zOff: number = rowBase + px * 4;
-          pixels[zOff] = 0;
-          pixels[zOff + 1] = 0;
-          pixels[zOff + 2] = 0;
-          pixels[zOff + 3] = 0;
-        }
-        for (let px = pxEnd + 1; px < wCount; px++) {
-          const zOff: number = rowBase + px * 4;
-          pixels[zOff] = 0;
-          pixels[zOff + 1] = 0;
-          pixels[zOff + 2] = 0;
-          pixels[zOff + 3] = 0;
-        }
-
         for (let px = pxStart; px <= pxEnd; px++) {
-          const off: number = rowBase + px * 4;
           const sx: number = (px - halfW + 0.5) * invScaleX;
           const xy2: number = sx * sx + sy2;
           if (xy2 > rMax2) {
-            pixels[off] = 0;
-            pixels[off + 1] = 0;
-            pixels[off + 2] = 0;
-            pixels[off + 3] = 0;
             continue;
           }
 
@@ -254,9 +223,9 @@ export class PlanetLightingCache {
           let vx: number = ox >= 0 ? (ox | 0) : Math.floor(ox);
           let vy: number = oy >= 0 ? (oy | 0) : Math.floor(oy);
           let vz: number = oz >= 0 ? (oz | 0) : Math.floor(oz);
-          let tMaxX: number = rdx >= 0 ? (vx + 1 - ox) * tDeltaX : (ox - vx) * tDeltaX;
-          let tMaxY: number = rdy >= 0 ? (vy + 1 - oy) * tDeltaY : (oy - vy) * tDeltaY;
-          let tMaxZ: number = rdz >= 0 ? (vz + 1 - oz) * tDeltaZ : (oz - vz) * tDeltaZ;
+          let tMaxX: number = tDeltaX < 1e8 ? (rdx >= 0 ? (vx + 1 - ox) * tDeltaX : (ox - vx) * tDeltaX) : 1e9;
+          let tMaxY: number = tDeltaY < 1e8 ? (rdy >= 0 ? (vy + 1 - oy) * tDeltaY : (oy - vy) * tDeltaY) : 1e9;
+          let tMaxZ: number = tDeltaZ < 1e8 ? (rdz >= 0 ? (vz + 1 - oz) * tDeltaZ : (oz - vz) * tDeltaZ) : 1e9;
 
           let tHit: number = 0;
           let hitAxis: number = -1;
@@ -268,6 +237,91 @@ export class PlanetLightingCache {
           for (let st = 0; st < maxSteps; st++) {
             if (((vx | vy | vz) & -VOXEL_DIM) === 0) {
               entered = true;
+              if (bricks[((vz >> 2) << 8) | ((vy >> 2) << 4) | (vx >> 2)] === 0) {
+                const bx0: number = vx & ~3;
+                const by0: number = vy & ~3;
+                const bz0: number = vz & ~3;
+                const tbX: number = tDeltaX < 1e8 ? (stepX > 0 ? (bx0 + 4 - ox) * tDeltaX : (ox - bx0) * tDeltaX) : 1e9;
+                const tbY: number = tDeltaY < 1e8 ? (stepY > 0 ? (by0 + 4 - oy) * tDeltaY : (oy - by0) * tDeltaY) : 1e9;
+                const tbZ: number = tDeltaZ < 1e8 ? (stepZ > 0 ? (bz0 + 4 - oz) * tDeltaZ : (oz - bz0) * tDeltaZ) : 1e9;
+
+                let tExit: number;
+                let exitAxis: number;
+                if (tbX < tbY) {
+                  if (tbX < tbZ) {
+                    tExit = tbX;
+                    exitAxis = 0;
+                  } else {
+                    tExit = tbZ;
+                    exitAxis = 2;
+                  }
+                } else {
+                  if (tbY < tbZ) {
+                    tExit = tbY;
+                    exitAxis = 1;
+                  } else {
+                    tExit = tbZ;
+                    exitAxis = 2;
+                  }
+                }
+
+                const tClamp: number = tExit > tHit ? tExit : tHit;
+                tHit = tClamp;
+                hitAxis = exitAxis;
+                if (exitAxis === 0) {
+                  vx = stepX > 0 ? bx0 + 4 : bx0 - 1;
+                  const ny: number = oy + rdy * tClamp;
+                  const nz: number = oz + rdz * tClamp;
+                  vy = ny >= 0 ? (ny | 0) : Math.floor(ny);
+                  vz = nz >= 0 ? (nz | 0) : Math.floor(nz);
+                  if (vy < by0) {
+                    vy = by0;
+                  } else if (vy > by0 + 3) {
+                    vy = by0 + 3;
+                  }
+                  if (vz < bz0) {
+                    vz = bz0;
+                  } else if (vz > bz0 + 3) {
+                    vz = bz0 + 3;
+                  }
+                } else if (exitAxis === 1) {
+                  const nx: number = ox + rdx * tClamp;
+                  const nz: number = oz + rdz * tClamp;
+                  vx = nx >= 0 ? (nx | 0) : Math.floor(nx);
+                  vy = stepY > 0 ? by0 + 4 : by0 - 1;
+                  vz = nz >= 0 ? (nz | 0) : Math.floor(nz);
+                  if (vx < bx0) {
+                    vx = bx0;
+                  } else if (vx > bx0 + 3) {
+                    vx = bx0 + 3;
+                  }
+                  if (vz < bz0) {
+                    vz = bz0;
+                  } else if (vz > bz0 + 3) {
+                    vz = bz0 + 3;
+                  }
+                } else {
+                  const nx: number = ox + rdx * tClamp;
+                  const ny: number = oy + rdy * tClamp;
+                  vx = nx >= 0 ? (nx | 0) : Math.floor(nx);
+                  vy = ny >= 0 ? (ny | 0) : Math.floor(ny);
+                  vz = stepZ > 0 ? bz0 + 4 : bz0 - 1;
+                  if (vx < bx0) {
+                    vx = bx0;
+                  } else if (vx > bx0 + 3) {
+                    vx = bx0 + 3;
+                  }
+                  if (vy < by0) {
+                    vy = by0;
+                  } else if (vy > by0 + 3) {
+                    vy = by0 + 3;
+                  }
+                }
+                tMaxX = tDeltaX < 1e8 ? (rdx >= 0 ? (vx + 1 - ox) * tDeltaX : (ox - vx) * tDeltaX) : 1e9;
+                tMaxY = tDeltaY < 1e8 ? (rdy >= 0 ? (vy + 1 - oy) * tDeltaY : (oy - vy) * tDeltaY) : 1e9;
+                tMaxZ = tDeltaZ < 1e8 ? (rdz >= 0 ? (vz + 1 - oz) * tDeltaZ : (oz - vz) * tDeltaZ) : 1e9;
+                continue;
+              }
               const idx: number = (vz << 12) | (vy << 6) | vx;
               const mat: number = matGrid[idx];
               if (mat !== MAT_VACUUM) {
@@ -306,130 +360,14 @@ export class PlanetLightingCache {
           }
 
           if (hitMat === MAT_VACUUM) {
-            pixels[off] = 0;
-            pixels[off + 1] = 0;
-            pixels[off + 2] = 0;
-            pixels[off + 3] = 0;
             continue;
           }
 
+          const off: number = rowBase + px * 4;
           const lutOff: number = hitMat * 3;
           let r: number = lut[lutOff];
           let g: number = lut[lutOff + 1];
           let b: number = lut[lutOff + 2];
-
-          // Symmetric sub-voxel face-coverage AA (prioritizes exposed outward step-wall neighbor, then same-plane, then inward step-down)
-          if (hitAxis >= 0) {
-            let u: number = 0.5;
-            let v: number = 0.5;
-            let uCoord: number = 0;
-            let vCoord: number = 0;
-            let uStride: number = 1;
-            let vStride: number = 64;
-            let outwardValid: boolean = false;
-            let inwardValid: boolean = false;
-            let inwardStride: number = 0;
-
-            if (hitAxis === 0) {
-              u = Math.max(0, Math.min(1, oy + rdy * tHit - vy));
-              v = Math.max(0, Math.min(1, oz + rdz * tHit - vz));
-              uCoord = vy;
-              vCoord = vz;
-              uStride = 64;
-              vStride = 4096;
-              outwardValid = (vx - stepX) >= 0 && (vx - stepX) < VOXEL_DIM;
-              inwardValid = (vx + stepX) >= 0 && (vx + stepX) < VOXEL_DIM;
-              inwardStride = stepX;
-            } else if (hitAxis === 1) {
-              u = Math.max(0, Math.min(1, ox + rdx * tHit - vx));
-              v = Math.max(0, Math.min(1, oz + rdz * tHit - vz));
-              uCoord = vx;
-              vCoord = vz;
-              uStride = 1;
-              vStride = 4096;
-              outwardValid = (vy - stepY) >= 0 && (vy - stepY) < VOXEL_DIM;
-              inwardValid = (vy + stepY) >= 0 && (vy + stepY) < VOXEL_DIM;
-              inwardStride = stepYStride;
-            } else {
-              u = Math.max(0, Math.min(1, ox + rdx * tHit - vx));
-              v = Math.max(0, Math.min(1, oy + rdy * tHit - vy));
-              uCoord = vx;
-              vCoord = vy;
-              uStride = 1;
-              vStride = 64;
-              outwardValid = (vz - stepZ) >= 0 && (vz - stepZ) < VOXEL_DIM;
-              inwardValid = (vz + stepZ) >= 0 && (vz + stepZ) < VOXEL_DIM;
-              inwardStride = stepZStride;
-            }
-
-            if (u < aaHalf && uCoord > 0) {
-              const baseN: number = hitIdx - uStride;
-              let nMat: number = outwardValid ? matGrid[baseN - inwardStride] : MAT_VACUUM;
-              if (nMat === MAT_VACUUM) {
-                nMat = matGrid[baseN];
-              }
-              if (nMat === MAT_VACUUM && inwardValid) {
-                nMat = matGrid[baseN + inwardStride];
-              }
-              if (nMat !== MAT_VACUUM && nMat !== hitMat) {
-                const w: number = (aaHalf - u) * invTwoAa;
-                const nOff: number = nMat * 3;
-                r += (lut[nOff] - r) * w;
-                g += (lut[nOff + 1] - g) * w;
-                b += (lut[nOff + 2] - b) * w;
-              }
-            } else if (u > oneMinusAa && uCoord < VOXEL_DIM - 1) {
-              const baseN: number = hitIdx + uStride;
-              let nMat: number = outwardValid ? matGrid[baseN - inwardStride] : MAT_VACUUM;
-              if (nMat === MAT_VACUUM) {
-                nMat = matGrid[baseN];
-              }
-              if (nMat === MAT_VACUUM && inwardValid) {
-                nMat = matGrid[baseN + inwardStride];
-              }
-              if (nMat !== MAT_VACUUM && nMat !== hitMat) {
-                const w: number = (u - oneMinusAa) * invTwoAa;
-                const nOff: number = nMat * 3;
-                r += (lut[nOff] - r) * w;
-                g += (lut[nOff + 1] - g) * w;
-                b += (lut[nOff + 2] - b) * w;
-              }
-            }
-
-            if (v < aaHalf && vCoord > 0) {
-              const baseN: number = hitIdx - vStride;
-              let nMat: number = outwardValid ? matGrid[baseN - inwardStride] : MAT_VACUUM;
-              if (nMat === MAT_VACUUM) {
-                nMat = matGrid[baseN];
-              }
-              if (nMat === MAT_VACUUM && inwardValid) {
-                nMat = matGrid[baseN + inwardStride];
-              }
-              if (nMat !== MAT_VACUUM && nMat !== hitMat) {
-                const w: number = (aaHalf - v) * invTwoAa;
-                const nOff: number = nMat * 3;
-                r += (lut[nOff] - r) * w;
-                g += (lut[nOff + 1] - g) * w;
-                b += (lut[nOff + 2] - b) * w;
-              }
-            } else if (v > oneMinusAa && vCoord < VOXEL_DIM - 1) {
-              const baseN: number = hitIdx + vStride;
-              let nMat: number = outwardValid ? matGrid[baseN - inwardStride] : MAT_VACUUM;
-              if (nMat === MAT_VACUUM) {
-                nMat = matGrid[baseN];
-              }
-              if (nMat === MAT_VACUUM && inwardValid) {
-                nMat = matGrid[baseN + inwardStride];
-              }
-              if (nMat !== MAT_VACUUM && nMat !== hitMat) {
-                const w: number = (v - oneMinusAa) * invTwoAa;
-                const nOff: number = nMat * 3;
-                r += (lut[nOff] - r) * w;
-                g += (lut[nOff + 1] - g) * w;
-                b += (lut[nOff + 2] - b) * w;
-              }
-            }
-          }
 
           // Fast SIN_LUT ocean/fissure shimmer
           if (hitMat === MAT_OCEAN) {
@@ -566,7 +504,7 @@ export class PlanetLightingCache {
     const dy: number = Math.round(cy - drawRadius);
     const ds: number = Math.round(drawSize);
     const prevSmoothing: boolean = mainCtx.imageSmoothingEnabled;
-    mainCtx.imageSmoothingEnabled = true;
+    mainCtx.imageSmoothingEnabled = false;
     mainCtx.drawImage(this.frameCanvas.getSource(), dx, dy, ds, ds);
     mainCtx.imageSmoothingEnabled = prevSmoothing;
 
